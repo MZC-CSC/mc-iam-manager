@@ -55,7 +55,7 @@ func (s *CspAccountService) CreateCspAccount(req *model.CreateCspAccountRequest)
 	}
 
 	// region: 호출에 region 이 필수인 CSP 는 생성 시 필수, 값이 있으면 형식 검증 (IAM-BUG-065)
-	if err := validateAccountRegion(req.CspType, req.AccountInfo); err != nil {
+	if err := validateAccountRegion(req.AccountInfo); err != nil {
 		return nil, err
 	}
 
@@ -146,7 +146,7 @@ func (s *CspAccountService) UpdateCspAccount(id uint, req *model.UpdateCspAccoun
 		if strings.TrimSpace(info["region"]) == "" {
 			delete(info, "region")
 		}
-		if err := validateAccountRegion(account.CspType, info); err != nil {
+		if err := validateAccountRegion(info); err != nil {
 			return nil, err
 		}
 		account.AccountInfo = info
@@ -358,7 +358,7 @@ func (s *CspAccountService) validateAWSRole(ctx context.Context, role *model.Csp
 			result.Error = "access_key_id or secret_access_key is empty in CspIdpConfig"
 			return
 		}
-		// region: 계정 account_info.region, 없으면 글로벌 (IAM-BUG-065)
+		// region: 계정 account_info.region, 없으면 기본 리전 (IAM-BUG-065)
 		region := awsCallRegion("")
 		if reg, rerr := ResolveCspRegion("aws", "", cspRoleAccount(role)); rerr == nil {
 			region = reg.CallRegion
@@ -457,13 +457,11 @@ func (s *CspAccountService) DeactivateCspAccount(id uint) error {
 	return nil
 }
 
-// validateAccountRegion 계정 account_info.region 검증: 호출에 region 이 필수인 CSP(tencent)는 필수, 값이 있으면 형식
-func validateAccountRegion(cspType string, info map[string]string) error {
+// validateAccountRegion 계정 account_info.region 검증: 값이 있으면 형식만 본다
+// (비어 있으면 발급 때 CSP 기본 리전을 쓰므로 필수가 아니다)
+func validateAccountRegion(info map[string]string) error {
 	region := strings.TrimSpace(info["region"])
 	if region == "" {
-		if regionRequiredForCall(cspType) {
-			return fmt.Errorf("%w (csp_type %s)", ErrRegionRequired, cspType)
-		}
 		return nil
 	}
 	return ValidateRegionFormat(region)

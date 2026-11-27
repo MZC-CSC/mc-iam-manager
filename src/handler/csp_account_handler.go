@@ -37,7 +37,7 @@ func NewCspAccountHandler(db *gorm.DB) *CspAccountHandler {
 // CreateCspAccount godoc
 // @Summary Create CSP account
 // @Description Create a new CSP account
-// @Description account_info.region is the default region for temporary credentials (used when a request has no region). Required for tencent (400 region_required); when set it must be a region code (400 invalid_region).
+// @Description account_info.region is the default region for temporary credentials (used when a request has no region; when it is empty the CSP default region, Seoul, is used). Optional; when set it must be a region code (400 invalid_region).
 // @Tags csp-accounts
 // @Accept json
 // @Produce json
@@ -353,8 +353,6 @@ func (h *CspAccountHandler) DeactivateCspAccount(c echo.Context) error {
 // accountRegionErrorResponse 계정 region 검증 오류 → 400 (IAM-BUG-065)
 func accountRegionErrorResponse(err error) (int, map[string]string, bool) {
 	switch {
-	case errors.Is(err, service.ErrRegionRequired):
-		return http.StatusBadRequest, map[string]string{"error": err.Error(), "errorCode": "region_required"}, true
 	case errors.Is(err, service.ErrInvalidRegion):
 		return http.StatusBadRequest, map[string]string{"error": err.Error(), "errorCode": "invalid_region"}, true
 	}

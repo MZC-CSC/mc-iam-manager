@@ -155,10 +155,11 @@ func (s *awsCredentialService) AssumeRoleWithSAML(ctx context.Context, roleArn, 
 	}, nil
 }
 
-// awsCallRegion STS 호출 리전. 비어 있으면 글로벌 STS 엔드포인트 리전 (SDK 의 env·공유 설정 기본값을 쓰지 않는다)
+// awsCallRegion STS 호출 리전. 비어 있으면 기본 리전(서울). SDK v2 는 리전 엔드포인트 sts.{region}.amazonaws.com 을 쓴다
+// (SDK 의 env·공유 설정 기본값을 쓰지 않도록 호출마다 명시)
 func awsCallRegion(region string) string {
 	if region == "" {
-		return awsGlobalStsRegion
+		return awsDefaultRegion
 	}
 	return region
 }

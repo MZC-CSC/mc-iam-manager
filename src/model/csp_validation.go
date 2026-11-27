@@ -47,7 +47,7 @@ type CspValidationResponse struct {
 	Credentials *CredentialSummary `json:"credentials,omitempty"` // valid=true일 때만
 	// UsedRole 진단에 사용한 워크스페이스 역할과 출처 (발급과 같은 결정 규칙). 역할이 없으면 생략
 	UsedRole *UsedWorkspaceRole `json:"usedRole,omitempty"`
-	// Region·RegionSource 발급 단계에서 쓴 region 과 출처(request|account|none). 발급 단계까지 가지 않으면 생략
+	// Region·RegionSource 발급 단계에서 쓴 region 과 출처(request|account|default|none). 발급 단계까지 가지 않으면 생략
 	Region       string   `json:"region,omitempty"`
 	RegionSource string   `json:"regionSource,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`

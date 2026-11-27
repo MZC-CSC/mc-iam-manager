@@ -494,28 +494,33 @@ IAM Manager 는 관리용 Role(`mciam-admin`)로 AWS 를 호출한다. CSP 역�
 
 1. 요청의 `region` (`regionSource: "request"`)
 2. 대상 CSP Role 이 속한 CSP 계정의 `account_info.region` (`regionSource: "account"`)
-3. 둘 다 없을 때 (`regionSource: "none"`)
+3. CSP 기본 리전(서울) (`regionSource: "default"`). `warnings` 에 계정 리전 미설정을 알린다.
 
-| CSP | 둘 다 없을 때 |
+| CSP | 기본 리전 |
 |---|---|
-| tencent | `400 region_required`. STS 를 호출하지 않는다 |
-| aws | 글로벌 STS 엔드포인트(`us-east-1`)로 발급한다. 응답 `region` 은 비어 있고 `warnings` 에 계정 리전 미설정을 알린다 |
-| alibaba, gcp, 그 밖 | 리전 없이 진행한다 |
+| aws | `ap-northeast-2` |
+| tencent | `ap-seoul` |
+| alibaba | `ap-northeast-2` (응답에만 쓴다. Alibaba STS 는 엔드포인트가 하나다) |
+| gcp, 그 밖 | 없음: 리전 없이 진행한다 (`regionSource: "none"`) |
 
 - 응답에는 `region`(실제로 쓴 값), `regionSource`, `warnings` 가 들어간다.
-- `region` 형식이 잘못되면 `400 invalid_region` 이다(통과 예: `ap-northeast-2`, `cn-hangzhou`, `asia-northeast3`).
-- 실행 중에는 환경변수 `AWS_REGION` 을 읽지 **않고**, 하드코딩한 기본 리전도 없다. readiness 점검, IdP Config 연결 테스트, CSP 계정 검증도 계정 리전을 쓰고, 없으면 글로벌 엔드포인트를 쓴다.
+- `region` 형식이 잘못되면 `400 invalid_region` 이다(통과 예: `ap-northeast-2`, `ap-seoul`, `cn-hangzhou`, `asia-northeast3`).
+- 실행 중에는 환경변수 `AWS_REGION` 을 읽지 **않는다**. readiness 점검, IdP Config 연결 테스트, CSP 계정 검증도 같은 순서를 쓴다.
+
+### 엔드포인트
+
+- AWS: SDK 가 정한 리전의 리전 STS 엔드포인트 `https://sts.{region}.amazonaws.com` 을 호출한다.
+- Tencent: `https://sts.tencentcloudapi.com` 에 리전을 `X-TC-Region` 헤더로 보낸다. Alibaba: `https://sts.aliyuncs.com`.
+- 엔드포인트 설정은 남아 있지만 **어느 것도 실제 호출 주소를 바꾸지 않는다**: `.env` 의 `TEMPORARY_SECURITY_CREDENTIALS_ENDPOINT_AWS`, mc-admin-cli `.env` 의 `MC_IAM_MANAGER_AWS_STS_ENDPOINT`, IdP Config 의 `sts_endpoint`, `AWS_STS_ENDPOINT`(서버가 쓰지 않는 `src/csp/aws` 패키지만 읽음).
 
 ### CSP 계정 리전
 
-- 기본 리전은 CSP 계정의 `account_info.region` 에 둔다(`POST /api/csp-accounts`, `PUT /api/csp-accounts/id/{id}`, 또는 Cloud SP 화면).
-  - 생성: `tencent` 는 `region` 이 필수다(`400 region_required`). 다른 CSP 는 선택이고, 값이 있으면 형식을 검사한다.
-  - 수정: `account_info` 에 `region` 키가 없으면 기존 리전을 그대로 둔다. `"region": ""` 은 삭제다(`tencent` 는 삭제 불가). `account_info` 의 다른 키는 지금처럼 통째로 바뀐다.
+- 기본 리전은 CSP 계정의 `account_info.region` 에 둔다(`POST /api/csp-accounts`, `PUT /api/csp-accounts/id/{id}`, 또는 Cloud SP 화면). 모든 CSP 에서 선택이고, 값이 있으면 형식을 검사한다.
+  - 수정: `account_info` 에 `region` 키가 없으면 기존 리전을 그대로 둔다. `"region": ""` 은 삭제다. `account_info` 의 다른 키는 지금처럼 통째로 바뀐다.
 - AWS 기본 CSP 계정(`aws-default`)의 최초 값은 mc-admin-cli `.env` 의 `MC_IAM_MANAGER_AWS_DEFAULT_REGION`(기본 `ap-northeast-2`)이다. 최초 설정에서 계정을 만들 때만 쓴다.
-- 서버 환경변수에만 리전을 두던 설치는 `account_info.region` 을 설정하면 이전 동작과 같아진다.
 
 ```sql
--- 리전이 없는 CSP 계정
+-- 리전이 없는 CSP 계정 (기본 리전을 쓴다)
 SELECT id, name, csp_type, account_info FROM mcmp_csp_accounts
  WHERE coalesce(account_info->>'region', '') = '';
 ```

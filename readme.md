@@ -493,28 +493,33 @@ Rows created before the policy types above were defined are not migrated automat
 
 1. `region` in the request (`regionSource: "request"`)
 2. `account_info.region` of the CSP account that owns the target CSP Role (`regionSource: "account"`)
-3. Neither is set (`regionSource: "none"`):
+3. The CSP default region, Seoul (`regionSource: "default"`). `warnings` says that the account region is not set.
 
-| CSP | When neither is set |
+| CSP | Default region |
 |---|---|
-| tencent | `400 region_required`. STS is not called |
-| aws | Issued through the global STS endpoint (`us-east-1`). The response `region` is empty and `warnings` says the account region is not set |
-| alibaba, gcp, others | Proceeds without a region |
+| aws | `ap-northeast-2` |
+| tencent | `ap-seoul` |
+| alibaba | `ap-northeast-2` (written to the response only; Alibaba STS uses one endpoint) |
+| gcp, others | none: proceeds without a region (`regionSource: "none"`) |
 
 - The response includes `region` (the value actually used), `regionSource` and `warnings`.
-- An invalid `region` format returns `400 invalid_region` (valid examples: `ap-northeast-2`, `cn-hangzhou`, `asia-northeast3`).
-- At runtime IAM Manager does **not** read the `AWS_REGION` environment variable and has no hard-coded default region. Readiness checks, IdP Config connection tests and CSP account checks also use the account region, or the global endpoint when it is not set.
+- An invalid `region` format returns `400 invalid_region` (valid examples: `ap-northeast-2`, `ap-seoul`, `cn-hangzhou`, `asia-northeast3`).
+- At runtime IAM Manager does **not** read the `AWS_REGION` environment variable. Readiness checks, IdP Config connection tests and CSP account checks use the same order.
+
+### Endpoints
+
+- AWS: the SDK calls the regional STS endpoint of the chosen region, `https://sts.{region}.amazonaws.com`.
+- Tencent: `https://sts.tencentcloudapi.com` with the region in the `X-TC-Region` header. Alibaba: `https://sts.aliyuncs.com`.
+- Endpoint settings are kept but **none of them changes the address that is called**: `TEMPORARY_SECURITY_CREDENTIALS_ENDPOINT_AWS` (`.env`), `MC_IAM_MANAGER_AWS_STS_ENDPOINT` (mc-admin-cli `.env`), `sts_endpoint` in the IdP Config, and `AWS_STS_ENDPOINT` (read only by the `src/csp/aws` package, which the server does not use).
 
 ### CSP Account Region
 
-- Set the default region in `account_info.region` of the CSP account (`POST /api/csp-accounts`, `PUT /api/csp-accounts/id/{id}`, or the Cloud SP screen).
-  - Create: `tencent` requires `region` (`400 region_required`). For other CSPs the value is optional and its format is checked.
-  - Update: if `account_info` has no `region` key, the existing region is kept. `"region": ""` removes it (not allowed for `tencent`). Other keys of `account_info` are replaced as before.
+- Set the default region in `account_info.region` of the CSP account (`POST /api/csp-accounts`, `PUT /api/csp-accounts/id/{id}`, or the Cloud SP screen). It is optional for every CSP; when set its format is checked.
+  - Update: if `account_info` has no `region` key, the existing region is kept. `"region": ""` removes it. Other keys of `account_info` are replaced as before.
 - The initial value of the AWS default CSP account (`aws-default`) comes from `MC_IAM_MANAGER_AWS_DEFAULT_REGION` in mc-admin-cli `.env` (default `ap-northeast-2`). It is used only when the account is created at initial setup.
-- Installations that set the region only in the server environment: set `account_info.region` to keep the previous behavior.
 
 ```sql
--- CSP accounts without a region
+-- CSP accounts without a region (they use the default region)
 SELECT id, name, csp_type, account_info FROM mcmp_csp_accounts
  WHERE coalesce(account_info->>'region', '') = '';
 ```

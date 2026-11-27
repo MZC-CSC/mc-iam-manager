@@ -97,10 +97,12 @@ type mockTencentCredService struct {
 	oidcErr            error
 	capturedProviderId string
 	calls              int
+	lastRegion         string
 }
 
 func (m *mockTencentCredService) AssumeRoleWithSAML(_ context.Context, secretID, secretKey, roleArn, principalArn, samlAssertion, region string) (*model.CspCredentialResponse, error) {
 	m.calls++
+	m.lastRegion = region
 	return m.result, m.err
 }
 
