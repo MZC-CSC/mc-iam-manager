@@ -85,11 +85,11 @@ Found by searching `os.Getenv` under [`src/`](https://github.com/m-cmp/mc-iam-ma
 
 | Variable | Default | Required | Purpose | Read in |
 |---|---|---|---|---|
-| `AWS_STS_ENDPOINT` | `https://sts.amazonaws.com` | Optional | STS endpoint of the `/api/csp/iam` client | [`src/csp/aws/iam.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/csp/aws/iam.go) |
+| `AWS_STS_ENDPOINT` | `https://sts.amazonaws.com` | Optional | Read only by the `src/csp/aws` package, which the server does not use. AWS calls go to `https://sts.{region}.amazonaws.com` | [`src/csp/aws/iam.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/csp/aws/iam.go) |
 | `SAML_CLIENT_ID_AWS` | none | Optional | Example value in the "saml_client_id missing" error, a warning-only Keycloak client check at SAML role creation, and a fallback in the validate API. Issuance uses the CSP role `extendedConfig.saml_client_id` (`urn:amazon:webservices`) | [`src/service/csp_role_service.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_role_service.go), [`src/service/csp_credential_service.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_credential_service.go), [`src/service/csp_validation_service.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_validation_service.go) |
 | `SAML_CLIENT_ID_ALIBABA` | none | Optional | Same as above for Alibaba Cloud | [`src/service/csp_role_service.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_role_service.go), [`src/service/csp_credential_service.go`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_credential_service.go) |
 
-The server does not read `AWS_REGION`. The region for temporary credentials and AWS checks comes from the request or the CSP account `account_info.region`; see [CSP Integration, Region](CSP-Integration#region). With mc-admin-cli, `MC_IAM_MANAGER_AWS_DEFAULT_REGION` (default `ap-northeast-2`) in its `.env` sets the region of the AWS default account only when the account is created at initial setup.
+The server does not read `AWS_REGION`. The region for temporary credentials and AWS checks comes from the request, the CSP account `account_info.region`, or the CSP default region (Seoul: AWS `ap-northeast-2`); see [CSP Integration, Region](CSP-Integration#region). With mc-admin-cli, `MC_IAM_MANAGER_AWS_DEFAULT_REGION` (default `ap-northeast-2`) in its `.env` sets the region of the AWS default account only when the account is created at initial setup.
 
 ### Health check overrides
 
@@ -142,6 +142,6 @@ Nothing in `src/`, the compose files or the scripts reads these. They are kept f
 | `MC_IAM_MANAGER_PUBLIC_KEYCLOAK_HOST`, `MC_IAM_MANAGER_KEYCLOAK_CLIENT_PATH` | Not read anywhere |
 | `MC_IAM_MANAGER_KEYCLOAK_EXTERNAL_DOMAIN`, `MC_IAM_MANAGER_CSP_ROLE_PREFIX` | Used only to build `MC_IAM_MANAGER_KEYCLOAK_EXTERNAL_URL` and the AWS ARNs inside `.env.setup` |
 | `MC_IAM_MANAGER_AWS_ACCOUNT_ID`, `MC_IAM_MANAGER_AWS_IDENTITY_ROLE_ARN`, `MC_IAM_MANAGER_AWS_IDENTITY_PROVIDER_ARN` | Not read by the server. The provider ARN, audience and management role come from the IdP config; the mc-admin-cli bootstrap uses these values to create it. |
-| `TEMPORARY_SECURITY_CREDENTIALS_ENDPOINT_AWS` | Not read. The code uses `AWS_STS_ENDPOINT`. |
+| `TEMPORARY_SECURITY_CREDENTIALS_ENDPOINT_AWS` | Not read. No endpoint setting changes the address that is called; see [CSP Integration, Endpoints](CSP-Integration#endpoints). |
 | `MCINFRAMANAGER`, `MCINFRAMANAGER_APIUSERNAME`, `MCINFRAMANAGER_APIPASSWORD` | Not read. mc-infra-manager is reached through the service registry. |
 | `MC_INFRA_MANAGER_POSTGRES_PORT` | Not read (compose uses `MC_INFRA_MANAGER_POSTGRES_HOST_PORT`) |

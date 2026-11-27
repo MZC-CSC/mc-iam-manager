@@ -399,7 +399,7 @@ mc-web-console → **Settings > Environment > Cloud SPs > CSP Accounts** → Add
 
 > **Credential Data 칸에는 액세스 키가 아니라 계정 정보를 넣습니다.** 입력란 예시가 `{"accessKey": ...}`로 되어 있지만 실제로는 계정 정보(`account_info`)로 저장되고, 필수 키가 없으면 등록이 거부됩니다. CSP별 필수 키: AWS·Alibaba `account_id`, GCP `project_id`, Tencent `app_id`, Azure `subscription_id`와 `tenant_id`.
 >
-> `region`은 계정의 기본 리전입니다. 발급 요청에 `region`이 없으면 이 값을 씁니다. Tencent는 필수(`400 region_required`)이고 다른 CSP는 선택이며, 값이 있으면 형식을 검사합니다(`400 invalid_region`). 나중에 바꿀 때 `PUT /api/csp-accounts/id/{id}`의 `account_info`에 `region` 키를 빼면 기존 값이 유지되고, `"region": ""`은 삭제입니다(Tencent는 삭제 불가).
+> `region`은 계정의 기본 리전입니다. 발급 요청에 `region`이 없으면 이 값을 씁니다. 모든 CSP에서 선택이며, 비어 있으면 CSP 기본 리전(서울)을 씁니다. 값이 있으면 형식을 검사합니다(`400 invalid_region`). 나중에 바꿀 때 `PUT /api/csp-accounts/id/{id}`의 `account_info`에 `region` 키를 빼면 기존 값이 유지되고, `"region": ""`은 삭제입니다.
 
 등록한 계정의 id를 확인합니다(개발자 도구 콘솔):
 
@@ -586,7 +586,8 @@ var cred = await api('POST', '/api/workspaces/temporary-credentials',
 - `region`은 생략할 수 있습니다. 리전은 다음 순서로 정합니다.
   1. 요청의 `region` (`regionSource: "request"`)
   2. CSP Account의 `account_info.region` (`regionSource: "account"`)
-  3. 둘 다 없으면(`regionSource: "none"`) Tencent는 `400 region_required`, AWS는 글로벌 STS(`us-east-1`)로 발급하고 응답 `region`을 비운 채 `warnings`에 계정 리전 미설정을 알립니다. Alibaba·GCP는 리전 없이 진행합니다.
+  3. 둘 다 없으면 CSP 기본 리전(서울)을 쓰고(`regionSource: "default"`) `warnings`에 계정 리전 미설정을 알립니다. AWS `ap-northeast-2`, Tencent `ap-seoul`, Alibaba `ap-northeast-2`. GCP는 리전 없이 진행합니다(`regionSource: "none"`).
+  - AWS는 정한 리전의 STS 엔드포인트(`https://sts.{region}.amazonaws.com`)를 호출합니다. `.env`·IdP Config의 STS 엔드포인트 설정은 호출 주소를 바꾸지 않습니다.
   - 형식이 잘못된 `region`(예: `Seoul`)은 `400 invalid_region`입니다.
 
 정상 응답(AWS):

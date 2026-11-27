@@ -23,7 +23,7 @@ Key sources: [src/service/csp_credential_service.go](https://github.com/m-cmp/mc
 
 `account_info` keys validated on create ([src/service/csp_account_service.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_account_service.go) `validateAccountInfo`): AWS / Alibaba `account_id`; GCP `project_id`; Tencent `app_id`; Azure `subscription_id` and `tenant_id`. IBM, NCP, NHN, KT, OpenStack are not validated yet.
 
-`account_info.region` is the account's default region for temporary credentials (see [Region](#region)). It is required for Tencent (`400 region_required`) and optional for the others; when present its format is checked (`400 invalid_region`). On `PUT /api/csp-accounts/id/:accountId`, an `account_info` without the `region` key keeps the stored region, and `"region": ""` removes it (not allowed for Tencent). Other `account_info` keys are replaced as a whole.
+`account_info.region` is the account's default region for temporary credentials (see [Region](#region)). It is optional for every CSP; when present its format is checked (`400 invalid_region`). When it is empty the CSP default region is used. On `PUT /api/csp-accounts/id/:accountId`, an `account_info` without the `region` key keeps the stored region, and `"region": ""` removes it. Other `account_info` keys are replaced as a whole.
 
 `config` keys read by the code ([src/model/csp_idp_config.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/model/csp_idp_config.go) and the credential dispatcher):
 
@@ -35,7 +35,8 @@ Key sources: [src/service/csp_credential_service.go](https://github.com/m-cmp/mc
 | `secret_id`, `secret_key` | Tencent STS request signing (OIDC and SAML) |
 | `profile_id` | IBM trusted profile |
 | `access_key_id`, `secret_access_key` | `SECRET_KEY` method |
-| `oidc_provider_arn`, `saml_provider_arn`, `issuer_url`, `metadata_url`, `sts_endpoint`, ... | Descriptive / test helpers |
+| `oidc_provider_arn`, `saml_provider_arn`, `issuer_url`, `metadata_url`, ... | Descriptive / test helpers |
+| `sts_endpoint` | Kept for reference. Not used for the address that is called (see [Endpoints](#endpoints)) |
 
 ## Support Matrix
 
@@ -103,15 +104,25 @@ The issue and validate APIs take an optional `region`. The region is decided in 
 
 1. `region` in the request (`regionSource: "request"`)
 2. `account_info.region` of the CSP account that owns the target CSP role (`regionSource: "account"`)
-3. Neither is set (`regionSource: "none"`):
-   - Tencent: `400 region_required`; STS is not called (Tencent STS rejects an empty region).
-   - AWS: the STS call uses the global endpoint (`us-east-1`). The response `region` is empty and `warnings` reports that the account region is not set.
-   - Alibaba, GCP and others: proceed without a region.
+3. The CSP default region, Seoul (`regionSource: "default"`), with a `warnings` entry saying that the account region is not set:
+
+| CSP | Default region |
+|---|---|
+| AWS | `ap-northeast-2` |
+| Tencent | `ap-seoul` (Tencent STS rejects an empty region, so a region is always sent) |
+| Alibaba | `ap-northeast-2` (written to the response only) |
+| GCP and others | none: proceed without a region (`regionSource: "none"`). GCP STS does not use a region |
 
 - The issue and validate responses include `region` (the value actually used), `regionSource` and `warnings`.
-- An invalid `region` format returns `400 invalid_region` (for example `ap-northeast-2`, `cn-hangzhou` and `asia-northeast3` are valid).
-- The running server does not read `AWS_REGION` and has no hard-coded default region. Readiness `?checkIssue=true`, the IdP config `test` and account validation also use the account region, or the global endpoint when it is not set.
+- An invalid `region` format returns `400 invalid_region` (for example `ap-northeast-2`, `ap-seoul`, `cn-hangzhou` and `asia-northeast3` are valid).
+- The running server does not read `AWS_REGION`. Readiness `?checkIssue=true`, the IdP config `test` and account validation use the same order.
 - mc-admin-cli sets the initial region of the AWS default account (`aws-default`) from `MC_IAM_MANAGER_AWS_DEFAULT_REGION` in its `.env` (default `ap-northeast-2`), only when the account is created at initial setup. Change it later with `PUT /api/csp-accounts/id/:accountId` or the Cloud SP screen.
+
+### Endpoints
+
+- AWS: the SDK calls the regional STS endpoint of the chosen region, `https://sts.{region}.amazonaws.com`.
+- Tencent: `https://sts.tencentcloudapi.com`, with the region in the `X-TC-Region` header. Alibaba: `https://sts.aliyuncs.com`.
+- Endpoint settings are kept, but none of them changes the address that is called: `TEMPORARY_SECURITY_CREDENTIALS_ENDPOINT_AWS` (`.env`), `MC_IAM_MANAGER_AWS_STS_ENDPOINT` (mc-admin-cli `.env`), the IdP config `sts_endpoint`, and `AWS_STS_ENDPOINT` (read only by the `src/csp/aws` package, which the server does not use).
 
 `POST /api/workspaces/credentials/validate` runs the same chain step by step and returns per-step results and remediation hints. The provider and trust policy steps use the management credentials of the IdP config (no server AWS credentials are needed) ([src/service/csp_validation_service.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/csp_validation_service.go)).
 
@@ -159,7 +170,7 @@ The issue and validate APIs take an optional `region`. The region is decided in 
 
 - **Management credentials**: every AWS write or lookup (role create/register, provider and trust checks, policy attach/detach and definitions, role delete, trust policy sync, `/api/csp/iam` GET) assumes the IdP config `role_arn` with the OIDC client token (session `mcmp-iam-manager-session`). The config is the role's own active AWS OIDC config, otherwise the account's single active AWS OIDC config. Credentials are cached in memory per config.
 - Account validation checks each AWS role of the account (provider exists and trust policy verdict, `results[].trustPolicy`); other CSPs get a generic check.
-- Readiness (`GET /api/csp-accounts/id/:accountId/readiness`): stages `keycloak_oidc_client`, `csp_account`, `idp_config`, `provider_trust`, `csp_role`, `role_mapping`, `issue` with `ok | failed | pending | skipped | not_applicable`, plus `canMapRoles` / `canIssue`. `?checkIssue=true` tries a real assume for AWS OIDC roles in the account region, or the global endpoint when it is not set (credentials discarded) and adds `cspRoles[].trustPolicy`. Live checks run only for platform admins.
+- Readiness (`GET /api/csp-accounts/id/:accountId/readiness`): stages `keycloak_oidc_client`, `csp_account`, `idp_config`, `provider_trust`, `csp_role`, `role_mapping`, `issue` with `ok | failed | pending | skipped | not_applicable`, plus `canMapRoles` / `canIssue`. `?checkIssue=true` tries a real assume for AWS OIDC roles in the account region, or the default region when it is not set (credentials discarded) and adds `cspRoles[].trustPolicy`. Live checks run only for platform admins.
 - Trust policy check / sync: verdicts `ok | missing | mismatch | not_found | error` (+ informational `extra`). Sync changes only the statement that trusts the IdP config provider (`statement_added | action_added | aud_set | aud_removed`) and keeps other statements. Registered roles need `allowRegistered`; management roles are refused.
 - IdP config `test`: AWS OIDC (STS `AssumeRoleWithWebIdentity` with `role_arn`) and AWS `SECRET_KEY`; GCP/Azure OIDC and all SAML tests return "not implemented".
 - Policies (AWS only) are applied in AWS: `managed` (AWS managed ARN, attach/detach only), `custom` (customer managed, shared; IAM can create, version and delete `mciam-*` policies), `inline` (one role only, `PutRolePolicy`). Attach/detach body `{csp_role_id, csp_policy_id}`; an AWS failure returns 200 with `result=failed|detach_failed` and the binding keeps `aws_status` / `last_error` until the same request is sent again. Non-`mciam-` roles, `AdministratorAccess` / `IAMFullAccess` / `PowerUserAccess`, and documents allowing `*` or `iam:*` (or using `NotAction`) are refused with 403 `forbidden_policy`.
@@ -187,7 +198,7 @@ At runtime the CSP values (management role, provider ARN, audience) come only fr
 |---|---|---|
 | `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_NAME`, `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET` | [keycloak.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/config/keycloak.go) | Service-account login for OIDC federation and token exchange; the client is created by `POST /api/initial-admin` if missing |
 | `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_ID` | [keycloak.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/config/keycloak.go) | Must be non-empty at start-up. Not used in trust policies |
-| `AWS_STS_ENDPOINT` | [csp/aws/iam.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/csp/aws/iam.go) | STS endpoint for the `/api/csp/iam` client |
+| `AWS_STS_ENDPOINT` | [csp/aws/iam.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/csp/aws/iam.go) | Read only by the `src/csp/aws` package, which the server does not use. Does not change the address that is called |
 | `SAML_CLIENT_ID_AWS`, `SAML_CLIENT_ID_ALIBABA` | csp_credential_service.go, csp_role_service.go, csp_validation_service.go | Only an example value in error messages, a warning-only check at SAML role creation, and a fallback in the validate API. The real value is the CSP role `extendedConfig.saml_client_id` |
 | `MC_IAM_MANAGER_PLATFORMADMIN_ID`, `MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD` | keycloak_service.go | User session for SAML token exchange |
 
