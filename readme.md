@@ -414,7 +414,7 @@ Request and response fields are snake_case, except the attach / detach response 
 | Create | `POST /api/csp-policies` | `{name, csp_account_id, policy_type, policy_arn?, policy_doc?, description?}` | `201 CspPolicy` |
 | Update | `PUT /api/csp-policies/id/{policyId}` | `{name?, policy_arn?, policy_doc?, description?}` (changed fields only) | `200` `CspPolicy` fields + `bindingResults[]` + `warnings[]` |
 | Delete | `DELETE /api/csp-policies/id/{policyId}` | - | `204` |
-| Document | `GET /api/csp-policies/id/{policyId}/document` | - | Document stored in the DB. For `managed` / `custom` without a stored document, read from AWS as `{document: "<URL-encoded JSON>"}` |
+| Document | `GET /api/csp-policies/id/{policyId}/document` | - | Document stored in the DB. For `managed` / `custom` without a stored document, read from AWS as `{document: "<URL-encoded JSON>"}` (not saved). Reading from AWS uses the same IdP Config rule as sync (`400` unless there is exactly one) |
 | Role policies | `GET /api/csp-policies/role/{roleId}` | - | `CspPolicy` fields + `aws_status` (`applied` / `failed` / `detach_failed` / empty) + `last_error` + `applied_at` |
 | Attach | `POST /api/csp-policies/attach` | `{csp_role_id, csp_policy_id}` (numbers) | `200 {result: applied\|failed, cspRoleId, cspPolicyId, awsStatus, errorCode?, message, warnings[]}` |
 | Detach | `POST /api/csp-policies/detach` | `{csp_role_id, csp_policy_id}` | `200 {result: detached\|detach_failed, ...}` |

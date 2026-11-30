@@ -454,7 +454,7 @@ func mustJSON(doc map[string]interface{}) string {
 }
 
 // accountPolicyClient 정책 계정의 활성 OIDC IdP Config(role_arn 있음)로 관리용 자격증명을 받는다 (1개가 아니면 400).
-// 고객 관리형 정책의 생성·문서 수정·삭제와 정책 sync 가 함께 쓴다
+// 고객 관리형 정책의 생성·문서 수정·삭제, 정책 sync, AWS 정책 문서 조회가 함께 쓴다
 func (s *CspPolicyService) accountPolicyClient(ctx context.Context, accountID uint) (awsPolicyAPI, error) {
 	configs, err := s.cspIdpConfigRepo.GetActiveByAccountID(accountID)
 	if err != nil {

@@ -7,8 +7,6 @@ import (
 	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/m-cmp/mc-iam-manager/model"
@@ -210,38 +208,11 @@ func (s *CspPolicyService) GetPolicyDocument(ctx context.Context, policyID uint)
 
 // getAwsPolicyDocument AWS에서 정책 문서 조회
 func (s *CspPolicyService) getAwsPolicyDocument(ctx context.Context, account *model.CspAccount, policyArn string) (map[string]interface{}, error) {
-	// IDP 설정을 통해 임시 자격 증명 획득
-	idpConfigs, err := s.cspIdpConfigService.GetActiveIdpConfigsByAccountID(account.ID)
+	// 계정의 관리용 자격증명: sync 와 같은 규칙(활성 OIDC Config 1개)과 Config 별 캐시를 쓴다 (IAM-BUG-066)
+	iamClient, err := s.accountPolicyClient(ctx, account.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get IDP configs: %w", err)
+		return nil, err
 	}
-	if len(idpConfigs) == 0 {
-		return nil, bindingErr(http.StatusBadRequest, "invalid_request", "no active IDP config found for account")
-	}
-
-	idpConfig := idpConfigs[0]
-	tempCred, err := s.cspIdpConfigService.AssumeRoleWithIdpConfig(ctx, idpConfig.ID,
-		idpConfig.Config["role_arn"],
-		"mciam-policy-get",
-		900)
-	if err != nil {
-		return nil, bindingErr(http.StatusBadGateway, "csp_error", "failed to assume role: %v", err)
-	}
-
-	// AWS IAM 클라이언트 생성
-	cfg, err := config.LoadDefaultConfig(ctx,
-		config.WithRegion(tempCred.Region),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
-			tempCred.AccessKeyId,
-			tempCred.SecretAccessKey,
-			tempCred.SessionToken,
-		)),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load AWS config: %w", err)
-	}
-
-	iamClient := iam.NewFromConfig(cfg)
 
 	// 정책 정보 조회
 	getPolicyInput := &iam.GetPolicyInput{
