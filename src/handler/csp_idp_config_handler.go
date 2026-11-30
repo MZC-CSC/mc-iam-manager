@@ -62,6 +62,9 @@ func (h *CspIdpConfigHandler) CreateCspIdpConfig(c echo.Context) error {
 
 	idpConfig, err := h.cspIdpConfigService.CreateCspIdpConfig(&req)
 	if err != nil {
+		if service.IsIdpConfigRequestError(err) {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("Failed to create IDP config: %v", err)})
 	}
 
@@ -159,6 +162,9 @@ func (h *CspIdpConfigHandler) UpdateCspIdpConfig(c echo.Context) error {
 	if err != nil {
 		if err.Error() == fmt.Sprintf("IDP config not found with ID: %d", configID) {
 			return c.JSON(http.StatusNotFound, map[string]string{"error": err.Error()})
+		}
+		if service.IsIdpConfigRequestError(err) {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("Failed to update IDP config: %v", err)})
 	}

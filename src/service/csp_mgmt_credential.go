@@ -35,9 +35,14 @@ type mgmtCredentialCache struct {
 
 var mgmtCredentials = &mgmtCredentialCache{entries: map[string]mgmtCredentialEntry{}}
 
-// mgmtCredentialKey 캐시 키: Config 를 구분한다 (계정이 여럿이어도 다른 계정의 자격증명을 재사용하지 않는다)
+// mgmtCredentialKey 캐시 키: Config 를 구분한다 (계정이 여럿이어도 다른 계정의 자격증명을 재사용하지 않는다).
+// SAML 은 provider·SAML 클라이언트·교환 클라이언트가 바뀌어도 이전 자격증명을 쓰지 않는다 (IAM-TECH-058)
 func mgmtCredentialKey(cfg *model.CspIdpConfig) string {
-	return fmt.Sprintf("%d|%s", cfg.ID, cfg.Config["role_arn"])
+	key := fmt.Sprintf("%d|%s|%s", cfg.ID, cfg.AuthMethod, cfg.Config["role_arn"])
+	if cfg.AuthMethod == model.AuthMethodSAML {
+		key += fmt.Sprintf("|%q|%q|%q", cfg.Config["saml_provider_arn"], cfg.Config[configKeyManagementSamlClient], SamlExchangeClientManagement)
+	}
+	return key
 }
 
 // get 캐시에 유효한 자격증명이 있으면 쓰고, 없으면 issue 로 발급해 넣는다

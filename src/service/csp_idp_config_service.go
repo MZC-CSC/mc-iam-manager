@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,9 @@ type CspIdpConfigService struct {
 	cspIdpConfigRepo *repository.CspIdpConfigRepository
 	cspAccountRepo   *repository.CspAccountRepository
 	keycloakService  KeycloakService
+	// 관리용 SAML 인증에서 테스트가 바꿔 끼울 때만 쓴다 (nil 이면 실제 Keycloak·STS)
+	samlIssuer samlAssertionIssuer
+	samlSts    samlStsCaller
 }
 
 // NewCspIdpConfigService 새 CspIdpConfigService 인스턴스 생성
@@ -64,6 +68,12 @@ func (s *CspIdpConfigService) CreateCspIdpConfig(req *model.CreateCspIdpConfigRe
 		IsActive:     true,
 		Description:  req.Description,
 	}
+
+	idpConfig.CspAccount = account
+	if err := s.validateSamlClients(idpConfig); err != nil {
+		return nil, err
+	}
+	idpConfig.CspAccount = nil // 연관 저장·응답은 기존과 같게 둔다
 
 	if err := s.cspIdpConfigRepo.Create(idpConfig); err != nil {
 		return nil, fmt.Errorf("failed to create IDP config: %w", err)
@@ -127,6 +137,13 @@ func (s *CspIdpConfigService) UpdateCspIdpConfig(id uint, req *model.UpdateCspId
 	}
 	if req.Description != "" {
 		idpConfig.Description = req.Description
+	}
+
+	// config 는 통째로 바뀌므로 병합한 결과가 아니라 저장할 값 전체를 확인한다
+	if req.Config != nil {
+		if err := s.validateSamlClients(idpConfig); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := s.cspIdpConfigRepo.Update(idpConfig); err != nil {
@@ -254,8 +271,21 @@ func (s *CspIdpConfigService) testAwsOidcConnection(ctx context.Context, idpConf
 
 // testSamlConnection SAML 연결 테스트
 func (s *CspIdpConfigService) testSamlConnection(ctx context.Context, idpConfig *model.CspIdpConfig, account *model.CspAccount) error {
-	// TODO: SAML 연결 테스트 구현
-	return fmt.Errorf("SAML connection test not implemented yet")
+	if account == nil || account.CspType != "aws" {
+		return fmt.Errorf("SAML connection test not implemented yet")
+	}
+	if missing := missingManagementSamlKeys(idpConfig); len(missing) > 0 {
+		return fmt.Errorf("SAML connection test needs %s", strings.Join(missing, ", "))
+	}
+	region := awsCallRegion("")
+	if reg, rerr := ResolveCspRegion("aws", "", account); rerr == nil {
+		region = reg.CallRegion
+	}
+	if _, err := s.assumeManagementRoleWithSaml(ctx, idpConfig, idpConfig.Config["role_arn"], 900, region); err != nil {
+		return fmt.Errorf("AWS SAML connection test failed: %w", err)
+	}
+	log.Printf("AWS SAML connection test successful (IdP config %d)", idpConfig.ID)
+	return nil
 }
 
 // testSecretKeyConnection Secret Key 연결 테스트
@@ -398,6 +428,11 @@ func (s *CspIdpConfigService) AssumeRoleWithIdpConfig(ctx context.Context, idpCo
 	switch idpConfig.AuthMethod {
 	case model.AuthMethodOIDC:
 		return s.assumeRoleWithOidc(ctx, idpConfig, roleArn, sessionName, durationSeconds, region)
+	case model.AuthMethodSAML:
+		if durationSeconds < 900 {
+			durationSeconds = 3600 // 기본 1시간
+		}
+		return s.assumeManagementRoleWithSaml(ctx, idpConfig, roleArn, durationSeconds, region)
 	case model.AuthMethodSecretKey:
 		return s.assumeRoleWithSecretKey(ctx, idpConfig, roleArn, sessionName, durationSeconds, region)
 	default:
