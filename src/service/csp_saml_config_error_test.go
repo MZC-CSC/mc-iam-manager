@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Nerzal/gocloak/v13"
@@ -32,8 +33,27 @@ type fakeSamlKeycloak struct {
 	clients                                   string
 	mappers                                   map[string]string // Keycloak 클라이언트 id → 응답
 	drop                                      string            // clients·mappers 조회에서 연결을 끊는다
-	queries                                   []url.Values
-	mapperIDs                                 []string
+	seen                                      *samlKeycloakRequests
+}
+
+// samlKeycloakRequests 서버 고루틴이 쓰고 테스트가 읽는 요청 기록.
+// 연결을 끊는 응답에서는 HTTP 로 순서가 보장되지 않으므로 mutex 로 보호한다
+type samlKeycloakRequests struct {
+	mu      sync.Mutex
+	queries []url.Values
+	mappers []string
+}
+
+func (f *fakeSamlKeycloak) queries() []url.Values {
+	f.seen.mu.Lock()
+	defer f.seen.mu.Unlock()
+	return append([]url.Values(nil), f.seen.queries...)
+}
+
+func (f *fakeSamlKeycloak) mapperIDs() []string {
+	f.seen.mu.Lock()
+	defer f.seen.mu.Unlock()
+	return append([]string(nil), f.seen.mappers...)
 }
 
 func (f *fakeSamlKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +75,9 @@ func (f *fakeSamlKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/openid-connect/token"):
 		reply(f.loginStatus, `{"access_token":"fake","expires_in":60}`)
 	case r.URL.Path == clients:
-		f.queries = append(f.queries, r.URL.Query())
+		f.seen.mu.Lock()
+		f.seen.queries = append(f.seen.queries, r.URL.Query())
+		f.seen.mu.Unlock()
 		if f.drop == "clients" {
 			dropConn()
 			return
@@ -63,7 +85,9 @@ func (f *fakeSamlKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(f.clientsStatus, f.clients)
 	case strings.HasPrefix(r.URL.Path, clients+"/") && strings.HasSuffix(r.URL.Path, "/protocol-mappers/models"):
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, clients+"/"), "/protocol-mappers/models")
-		f.mapperIDs = append(f.mapperIDs, id)
+		f.seen.mu.Lock()
+		f.seen.mappers = append(f.seen.mappers, id)
+		f.seen.mu.Unlock()
 		if f.drop == "mappers" {
 			dropConn()
 			return
@@ -76,6 +100,7 @@ func (f *fakeSamlKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func useFakeSamlKeycloak(t *testing.T, f *fakeSamlKeycloak) {
 	t.Helper()
+	f.seen = &samlKeycloakRequests{}
 	srv := httptest.NewServer(f)
 	prev := config.KC
 	t.Cleanup(func() { config.KC = prev; srv.Close() })
@@ -143,7 +168,7 @@ func TestCheckSAMLClientConfig_MissingOrFailed(t *testing.T) {
 				require.Error(t, err)
 			}
 			assert.Equal(t, tc.missing, isSAMLConfigMissing(err), "%v", err)
-			for _, id := range f.mapperIDs {
+			for _, id := range f.mapperIDs() {
 				assert.Equal(t, "c1", id, "일치하는 클라이언트의 mapper 만 조회한다")
 			}
 		})
@@ -159,8 +184,8 @@ func TestCheckSAMLClientConfig_SendsExactClientID(t *testing.T) {
 			useFakeSamlKeycloak(t, &f)
 			_, err := NewKeycloakService().CheckSAMLClientConfig(context.Background(), id)
 			require.NoError(t, err)
-			require.Len(t, f.queries, 1)
-			assert.Equal(t, url.Values{"clientId": {id}}, f.queries[0])
+			require.Len(t, f.queries(), 1)
+			assert.Equal(t, url.Values{"clientId": {id}}, f.queries()[0])
 		})
 	}
 }
@@ -171,7 +196,7 @@ func TestCheckSAMLClientConfig_DoesNotUseOtherClient(t *testing.T) {
 	useFakeSamlKeycloak(t, &f)
 	_, err := NewKeycloakService().CheckSAMLClientConfig(context.Background(), "a&b")
 	assert.True(t, isSAMLConfigMissing(err), "%v", err)
-	assert.Empty(t, f.mapperIDs)
+	assert.Empty(t, f.mapperIDs())
 }
 
 // 실제 CheckSAMLClientConfig 를 쓰고 assertion 발급 횟수를 센다
@@ -219,7 +244,7 @@ func TestGetTemporaryCredentials_SAMLConfigErrors(t *testing.T) {
 				assert.True(t, isSAMLConfigMissing(err), "%v", err)
 				assert.ErrorContains(t, err, "PUT /api/roles/csp/id/")
 				assert.Zero(t, calls)
-				assert.Empty(t, f.queries, "Keycloak 을 조회하지 않는다")
+				assert.Empty(t, f.queries(), "Keycloak 을 조회하지 않는다")
 			})
 		}
 		for _, tc := range samlCheckCases {

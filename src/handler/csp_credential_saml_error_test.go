@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Nerzal/gocloak/v13"
@@ -29,8 +30,21 @@ type credKeycloak struct {
 	clients, mappers                        string
 	clientsStatus, mappersStatus, checkAuth int
 	dropClients                             bool
-	lookups, exchanges                      int
-	loggedIn                                bool
+	state                                   *credKeycloakState
+}
+
+// credKeycloakState 서버 고루틴이 쓰고 테스트가 읽는 값.
+// 연결을 끊는 응답에서는 HTTP 로 순서가 보장되지 않으므로 mutex 로 보호한다
+type credKeycloakState struct {
+	mu                 sync.Mutex
+	lookups, exchanges int
+	loggedIn           bool
+}
+
+func (k *credKeycloak) counts() (lookups, exchanges int) {
+	k.state.mu.Lock()
+	defer k.state.mu.Unlock()
+	return k.state.lookups, k.state.exchanges
 }
 
 func (k *credKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,24 +56,26 @@ func (k *credKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}
+	k.state.mu.Lock()
+	defer k.state.mu.Unlock()
 	switch {
 	case r.URL.Path == "/realms/master/protocol/openid-connect/token":
 		// 첫 로그인(사용자 조회)은 성공하고, 그 뒤 클라이언트 확인용 로그인에만 checkAuth 를 쓴다
-		if k.loggedIn {
+		if k.state.loggedIn {
 			reply(k.checkAuth, `{"access_token":"fake","expires_in":60}`)
 			return
 		}
-		k.loggedIn = true
+		k.state.loggedIn = true
 		reply(0, `{"access_token":"fake","expires_in":600}`)
 	case strings.HasSuffix(r.URL.Path, "/protocol/openid-connect/token"):
-		k.exchanges++
+		k.state.exchanges++
 		reply(http.StatusServiceUnavailable, `{"error":"stop"}`) // assertion 단계에서 멈춰 STS 로 가지 않는다
 	case strings.HasSuffix(r.URL.Path, "/users/kc-1"):
 		reply(0, `{"id":"kc-1","username":"u","email":"u@example.invalid","firstName":"a","lastName":"b","enabled":true}`)
 	case strings.HasSuffix(r.URL.Path, "/protocol-mappers/models"):
 		reply(k.mappersStatus, k.mappers)
 	case strings.HasSuffix(r.URL.Path, "/clients"):
-		k.lookups++
+		k.state.lookups++
 		if k.dropClients {
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 				_ = conn.Close()
@@ -80,6 +96,7 @@ type credFixture struct {
 
 func newCredFixture(t *testing.T, kc *credKeycloak, csp, samlClientID string) *credFixture {
 	t.Helper()
+	kc.state = &credKeycloakState{}
 	// 실수로 외부를 부르지 않게 한다 (모든 실패는 STS 전에 일어나야 한다)
 	t.Setenv("AWS_ENDPOINT_URL", "http://127.0.0.1:1")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -181,11 +198,12 @@ func TestIssueCredentials_SAMLConfigErrors(t *testing.T) {
 				} else {
 					assert.Empty(t, body["errorCode"])
 				}
-				assert.Zero(t, kc.exchanges, "assertion 을 발급하지 않는다")
+				lookups, exchanges := kc.counts()
+				assert.Zero(t, exchanges, "assertion 을 발급하지 않는다")
 				if tc.lookups > 0 {
-					assert.GreaterOrEqual(t, kc.lookups, 1)
+					assert.GreaterOrEqual(t, lookups, 1)
 				} else {
-					assert.Zero(t, kc.lookups)
+					assert.Zero(t, lookups)
 				}
 			})
 		}
@@ -196,7 +214,8 @@ func TestIssueCredentials_SAMLConfigErrors(t *testing.T) {
 			status, body := f.issue(t, csp, "")
 			assert.Equal(t, http.StatusInternalServerError, status)
 			assert.Contains(t, body["error"], "SAML Assertion 발급 실패")
-			assert.Positive(t, kc.exchanges)
+			_, exchanges := kc.counts()
+			assert.Positive(t, exchanges)
 		})
 	}
 }
