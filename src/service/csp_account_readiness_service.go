@@ -463,7 +463,7 @@ func (s *CspAccountReadinessService) checkIssue(ctx context.Context, account *mo
 		return stage
 	}
 
-	// region: 계정 account_info.region, 없으면 글로벌 STS (발급과 같은 ResolveCspRegion, IAM-BUG-065)
+	// region: 계정 account_info.region, 없으면 기본 리전 (발급과 같은 ResolveCspRegion, IAM-BUG-065)
 	region := awsCallRegion("")
 	if reg, err := ResolveCspRegion(account.CspType, "", account); err == nil {
 		region = reg.CallRegion

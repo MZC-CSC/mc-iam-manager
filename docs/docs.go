@@ -579,7 +579,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new CSP account\naccount_info.region is the default region for temporary credentials (used when a request has no region). Required for tencent (400 region_required); when set it must be a region code (400 invalid_region).",
+                "description": "Create a new CSP account\naccount_info.region is the default region for temporary credentials (used when a request has no region; when it is empty the CSP default region, Seoul, is used). Optional; when set it must be a region code (400 invalid_region).",
                 "consumes": [
                     "application/json"
                 ],
@@ -13293,7 +13293,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get temporary credentials for CSP\nAWS SAML: before issuing, the SAML provider is read with the management credential. 400 invalid_request when the provider does not exist in AWS; other check failures (e.g. AccessDenied) only log a warning.\nregion: the request ` + "`" + `region` + "`" + ` is used first, otherwise ` + "`" + `account_info.region` + "`" + ` of the CSP account the target CSP role belongs to. The response carries the used ` + "`" + `region` + "`" + ` and ` + "`" + `regionSource` + "`" + ` (request|account|none).\nWhen neither is set: tencent returns 400 errorCode region_required (STS is not called); aws issues through the global STS endpoint with an empty response region and a ` + "`" + `warnings` + "`" + ` entry; other CSPs proceed without a region. 400 invalid_region for a malformed region.",
+                "description": "Get temporary credentials for CSP\nAWS SAML: before issuing, the SAML provider is read with the management credential. 400 invalid_request when the provider does not exist in AWS; other check failures (e.g. AccessDenied) only log a warning.\nregion: the request ` + "`" + `region` + "`" + ` is used first, otherwise ` + "`" + `account_info.region` + "`" + ` of the CSP account the target CSP role belongs to. The response carries the used ` + "`" + `region` + "`" + ` and ` + "`" + `regionSource` + "`" + ` (request|account|default|none).\nWhen neither is set, the CSP default region (Seoul) is used with regionSource ` + "`" + `default` + "`" + ` and a ` + "`" + `warnings` + "`" + ` entry: aws ap-northeast-2, tencent ap-seoul, alibaba ap-northeast-2. Other CSPs (e.g. gcp) proceed without a region (regionSource ` + "`" + `none` + "`" + `). AWS calls the regional STS endpoint sts.{region}.amazonaws.com. 400 invalid_region for a malformed region.",
                 "consumes": [
                     "application/json"
                 ],
@@ -15079,7 +15079,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "region": {
-                    "description": "Region·RegionSource 발급 단계에서 쓴 region 과 출처(request|account|none). 발급 단계까지 가지 않으면 생략",
+                    "description": "Region·RegionSource 발급 단계에서 쓴 region 과 출처(request|account|default|none). 발급 단계까지 가지 않으면 생략",
                     "type": "string"
                 },
                 "regionSource": {

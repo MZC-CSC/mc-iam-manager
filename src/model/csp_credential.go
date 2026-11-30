@@ -24,9 +24,9 @@ type CspCredentialResponse struct {
 	Region          string    `json:"region,omitempty"`           // Optional: AWS/Alibaba Region
 	// UsedRole 발급에 사용한 워크스페이스 역할과 출처 (직접 배정 우선, 없으면 그룹 역할)
 	UsedRole *UsedWorkspaceRole `json:"usedRole,omitempty"`
-	// RegionSource region 출처: request(요청) | account(CSP 계정 account_info.region) | none(둘 다 없음 — region 비움)
+	// RegionSource region 출처: request(요청) | account(CSP 계정 account_info.region) | default(CSP 기본 리전, 서울) | none(기본 리전이 없는 CSP — region 비움)
 	RegionSource string `json:"regionSource,omitempty"`
-	// Warnings 발급은 됐지만 알릴 내용 (예: 계정 region 미설정으로 글로벌 STS 사용)
+	// Warnings 발급은 됐지만 알릴 내용 (예: 계정 region 미설정으로 기본 리전 사용)
 	Warnings []string `json:"warnings,omitempty"`
 }
 

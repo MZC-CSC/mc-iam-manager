@@ -802,8 +802,8 @@ type validationRegion struct {
 	used      *CspRegion
 }
 
-// resolve 대상 CspRole 의 계정까지 보고 호출 region 을 정한다. 진단 대상 aws 는 region 필수가 아니므로
-// 오류(형식 오류는 ValidateCredentials 에서 먼저 거절)가 나면 글로벌 리전으로 진행한다.
+// resolve 대상 CspRole 의 계정까지 보고 호출 region 을 정한다. 형식 오류는 ValidateCredentials 에서 먼저
+// 거절하므로 여기서 오류가 나면 기본 리전으로 진행한다.
 func (rc *validationRegion) resolve(cspType string, mapping *model.RoleMasterCspRoleMapping) string {
 	var role *model.CspRole
 	if mapping != nil && len(mapping.CspRoles) > 0 {
@@ -811,7 +811,11 @@ func (rc *validationRegion) resolve(cspType string, mapping *model.RoleMasterCsp
 	}
 	reg, err := ResolveCspRegion(cspType, rc.requested, cspRoleAccount(role))
 	if err != nil {
-		reg = CspRegion{Source: RegionSourceNone, CallRegion: awsCallRegion("")}
+		d := DefaultCspRegion(cspType)
+		reg = CspRegion{Region: d, Source: RegionSourceDefault, CallRegion: d}
+		if d == "" {
+			reg.Source = RegionSourceNone
+		}
 	}
 	rc.used = &reg
 	return reg.CallRegion
