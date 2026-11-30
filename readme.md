@@ -545,11 +545,16 @@ docker rm mc-iam-manager-post-initial 2>/dev/null
 docker compose up -d mc-iam-manager-post-initial
 docker logs -f mc-iam-manager-post-initial
 # Each of the 8 setup steps should finish with ✓
+# (Step 1 is skipped if the platform admin already exists)
 
 # 3. Verify
 curl -s http://localhost:${MC_IAM_MANAGER_PORT}/readyz | jq .
 # Expected: "status": "healthy"
 ```
+
+- If Step 2 fails with HTTP 401, check `MC_IAM_MANAGER_PLATFORMADMIN_ID` / `_PASSWORD`. Changing `.env` does not change an existing user's password.
+- If the first run stopped partway through Step 1, the predefined Keycloak realm roles and the default company may be missing. A re-run does not create them.
+- On a system already in use, a re-run resets the Keycloak redirect URIs (Step 7) and moves all projects to the first workspace (Step 8).
 
 > The post-init container is idempotent — it is safe to re-run.
 

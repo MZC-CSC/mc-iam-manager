@@ -14,7 +14,11 @@ auto_setup() {
         echo "ERROR: Platform admin initialization failed"
         return 1
     fi
-    echo "✓ Platform admin initialized successfully"
+    if [ "$PLATFORM_ADMIN_ALREADY_INITIALIZED" = "true" ]; then
+        echo "✓ Platform admin already initialized (skipped)"
+    else
+        echo "✓ Platform admin initialized successfully"
+    fi
     
     # 2. 로그인
     echo "Step 2: Logging in..."
@@ -142,7 +146,16 @@ auto_setup() {
     echo "=== Automated setup completed successfully ==="
 }
 
+# initial-admin 이 "이미 초기화됨"으로 거절한 응답인지 확인한다.
+# 프록시 등 다른 원인의 403 을 성공으로 처리하지 않도록, 서버가 돌려주는 JSON 값과 정확히 비교한다.
+is_already_initialized_response() {
+    [ "$1" = "403" ] || return 1
+    # jq -e 는 입력이 비어 있으면 성공으로 끝날 수 있으므로 종료 코드가 아니라 출력을 비교한다.
+    [ "$(printf '%s' "$2" | jq -r 'type == "object" and .error == true and .message == "platform admin is already initialized"' 2>/dev/null)" = "true" ]
+}
+
 init_platform_admin() {
+    PLATFORM_ADMIN_ALREADY_INITIALIZED=false
     echo "=== Starting Platform Admin Initialization ==="
     echo "Target URL: $MC_IAM_MANAGER_HOST/api/initial-admin"
     echo "Admin Email: $MC_IAM_MANAGER_PLATFORMADMIN_EMAIL"
@@ -176,6 +189,14 @@ init_platform_admin() {
         return 1
     fi
     
+    # 재실행: 플랫폼 관리자가 이미 있으면 서버가 403 으로 거절한다. 이 경우만 건너뛰고 다음 단계로 진행한다.
+    if is_already_initialized_response "$http_code" "$response_body"; then
+        PLATFORM_ADMIN_ALREADY_INITIALIZED=true
+        echo "ⓘ Platform admin is already initialized — skipping Step 1 and continuing"
+        echo "  If the first run stopped partway through Step 1, the predefined Keycloak realm roles and the default company may be missing (later steps do not create them)."
+        return 0
+    fi
+
     # HTTP 상태 코드 확인
     if [ "$http_code" != "200" ] && [ "$http_code" != "201" ]; then
         echo "ERROR: Platform admin initialization failed with HTTP status $http_code"
@@ -243,6 +264,11 @@ login() {
     # HTTP 상태 코드 확인
     if [ "$http_code" != "200" ]; then
         echo "ERROR: Login failed with HTTP status $http_code"
+        if [ "$http_code" = "401" ]; then
+            echo "Possible cause: MC_IAM_MANAGER_PLATFORMADMIN_ID/PASSWORD do not match the Keycloak user."
+            echo "Setup does not change the password of an existing user, even if .env changes."
+            echo "Set the values currently in use, or reset the password in the Keycloak admin console. Also check the Keycloak client settings."
+        fi
         return 1
     fi
     

@@ -546,11 +546,16 @@ docker rm mc-iam-manager-post-initial 2>/dev/null
 docker compose up -d mc-iam-manager-post-initial
 docker logs -f mc-iam-manager-post-initial
 # 8단계 각각이 ✓ 로 완료되어야 합니다
+# (플랫폼 관리자가 이미 있으면 Step 1 은 건너뜁니다)
 
 # 3. 상태 확인
 curl -s http://localhost:${MC_IAM_MANAGER_PORT}/readyz | jq .
 # 예상 결과: "status": "healthy"
 ```
+
+- Step 2 가 HTTP 401 로 실패하면 `MC_IAM_MANAGER_PLATFORMADMIN_ID`·`_PASSWORD` 를 확인합니다. `.env` 를 바꿔도 이미 있는 사용자의 비밀번호는 바뀌지 않습니다.
+- 첫 실행이 Step 1 도중에 멈췄다면 Keycloak 기본 역할(realm role)과 기본 회사가 없을 수 있습니다. 다시 실행해도 만들어지지 않습니다.
+- 사용 중인 시스템에서 다시 실행하면 Keycloak redirect URI 가 초기화되고(Step 7), 모든 프로젝트가 첫 번째 워크스페이스로 옮겨집니다(Step 8).
 
 > post-init 컨테이너는 멱등(idempotent)하게 설계되어 있어 재실행해도 안전합니다.
 
