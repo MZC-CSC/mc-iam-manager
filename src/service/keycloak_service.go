@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -637,12 +638,23 @@ func (s *keycloakService) HasPlatformAdminUser(ctx context.Context, accessToken 
 	return len(users) > 0, nil
 }
 
-// CheckRealm checks if the configured realm exists. Requires admin token.
+// isKeycloakNotFound Keycloak 이 HTTP 404 로 응답했는지 상태 코드로 확인한다 (오류 문자열은 보지 않는다)
+func isKeycloakNotFound(err error) bool {
+	var apiErr *gocloak.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound
+}
+
+// ExistRealm 설정된 realm 이 있는지 확인한다 (관리자 토큰 필요).
+// realm 조회가 404 일 때만 (false, nil) 이고, 권한·서버·연결 오류는 "없음"으로 보지 않고 오류로 돌려준다.
 func (s *keycloakService) ExistRealm(ctx context.Context, accessToken string) (bool, error) {
 
 	// Check if our realm exists
 	log.Printf("[DEBUG] Checking if realm '%s' exists", config.KC.Realm)
 	realmInfo, err := config.KC.Client.GetRealm(ctx, accessToken, config.KC.Realm)
+	if isKeycloakNotFound(err) {
+		log.Printf("[INFO] Realm '%s' does not exist yet", config.KC.Realm)
+		return false, nil
+	}
 	if err != nil {
 		log.Printf("[DEBUG] Failed to get realm '%s': %v", config.KC.Realm, err)
 		log.Printf("[DEBUG] This might be due to missing realm-management permissions")
@@ -1004,16 +1016,17 @@ func (s *keycloakService) SetupInitialKeycloakAdmin(ctx context.Context, adminTo
 		return "", fmt.Errorf("keycloak configuration not initialized")
 	}
 
+	// realm 은 조회 결과가 404 일 때만 만든다. 다른 조회 오류면 아무것도 쓰지 않고 중단한다
 	existRealm, err := s.ExistRealm(ctx, adminToken.AccessToken)
 	if err != nil {
-
-		if !existRealm {
-			createRealm, err := s.CreateRealm(ctx, adminToken.AccessToken)
-			if err != nil {
-				return "", fmt.Errorf("failed to create realm: %w", err)
-			}
-			log.Print("[DEBUG] createRealm ", createRealm)
+		return "", fmt.Errorf("failed to check realm: %w", err)
+	}
+	if !existRealm {
+		createRealm, err := s.CreateRealm(ctx, adminToken.AccessToken)
+		if err != nil {
+			return "", fmt.Errorf("failed to create realm: %w", err)
 		}
+		log.Print("[DEBUG] createRealm ", createRealm)
 	} else if err := s.ensureAccessTokenLifespan(ctx, adminToken.AccessToken); err != nil {
 		log.Printf("[WARN] failed to ensure access token lifespan: %v", err)
 	}
