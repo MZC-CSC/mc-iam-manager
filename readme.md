@@ -395,11 +395,11 @@ CSP policies (AWS IAM policies) are registered in IAM Manager and attached to CS
   - Documents with an `Allow` statement whose `Action` is `*` or `iam:*`, or that use `NotAction`: rejected on create and update (`inline`, `custom`) and on `inline` attach
 - Changes to a policy in use (`409 conflict`)
   - A policy is in use while it is attached in AWS (`aws_status` `applied`, `detach_failed` or empty). Attachments that failed to apply (`failed`) do not block changes; fix the ARN or name, then send the attach request again.
-  - Changing the name or ARN while the policy is in use. Detach first, then change.
+  - Changing an `inline` name or a policy ARN while the policy is in use. Detach first. (`managed` and `custom` names: see Renaming below.)
   - Deleting a policy while it is attached to a Role (any `aws_status`, including `failed`), or in AWS outside IAM. A `custom` policy is deleted only when it has no IAM mapping and its AWS `AttachmentCount` is 0.
   - Creating a policy with a name that already exists
   - Editing the document of an inline policy that is already attached to more than one Role (old data)
-- Renaming: `custom` → `400` (AWS policies cannot be renamed; older `custom` rows without an ARN change only in the DB); `inline` → `409 conflict` while in use; `managed` → allowed (only the IAM label changes).
+- Renaming: names that exist in AWS cannot be changed. `managed` (AWS managed policy ARN) and `custom` with an ARN → `400`; older `custom` rows without an ARN change only in the DB; `inline` → `409 conflict` while in use, allowed otherwise. Omitting `name` or sending the current name is not a rename.
 - Sync (`POST /api/csp-policies/sync`) imports policies of one CSP account. `policy_scope: "Local"` (default) imports only `mciam-*` customer managed policies as `custom`; `AWS` imports AWS managed policies as `managed`; `All` does both. Policies are matched by account + ARN.
 
 ### API Reference
@@ -427,10 +427,10 @@ All errors have the form `{error, errorCode}`.
 
 | HTTP | `errorCode` | When |
 |---|---|---|
-| 400 | `invalid_request` | Missing or invalid fields, second Role for an inline policy, document edit on `managed`, `custom` rename |
+| 400 | `invalid_request` | Missing or invalid fields, second Role for an inline policy, document edit on `managed`, `managed` / `custom` rename |
 | 403 | `forbidden_policy` | Role outside `mciam-*` (attach / detach), document edit of a `custom` policy outside `mciam-*`, denied policy, document with `Action: *` / `iam:*` / `NotAction` |
 | 404 | `not_found` | Role or policy not found, or the policy is not attached to the Role (detach), or the policy does not exist in AWS (document) |
-| 409 | `conflict` | Name / ARN change while in use, delete while attached to a Role, delete while the policy is attached to AWS entities outside IAM, duplicate name, multi-Role inline document edit |
+| 409 | `conflict` | `inline` name or policy ARN change while in use, delete while attached to a Role, delete while the policy is attached to AWS entities outside IAM, duplicate name, multi-Role inline document edit |
 | 409 | `protected` | The target is the management role |
 | 500 | `db_error` | DB update failed (the AWS change is reverted) |
 | 502 | `csp_error` | AWS call failed while creating, updating or deleting a `custom` policy, reading a document from AWS, or listing policies for sync (the DB is not changed) |

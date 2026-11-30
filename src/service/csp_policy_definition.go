@@ -179,7 +179,11 @@ func (s *CspPolicyService) UpdateCspPolicy(id uint, req *model.UpdateCspPolicyRe
 	values := map[string]interface{}{}
 	newName := strings.TrimSpace(req.Name)
 	if newName != "" && newName != policy.Name {
+		// AWS 에 실체가 있는 이름은 바꿀 수 없다: AWS 관리형(managed), ARN 이 있는 custom 은 400, AWS 에 연결된 inline 은 409.
+		// AWS 관리형 ARN 이 아닌 이전 managed 행과 ARN 이 없는 이전 custom 행은 DB 이름만 바꾼다
 		switch {
+		case policy.PolicyType == model.PolicyTypeManaged && model.IsAwsManagedPolicyArn(policy.PolicyArn):
+			return nil, bindingErr(http.StatusBadRequest, "invalid_request", "AWS managed policies cannot be renamed")
 		case policy.PolicyType == model.PolicyTypeCustom && policy.PolicyArn != "":
 			return nil, bindingErr(http.StatusBadRequest, "invalid_request", "AWS policies cannot be renamed; create a new custom policy instead")
 		case policy.PolicyType == model.PolicyTypeInline && attached:
