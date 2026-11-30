@@ -492,7 +492,7 @@ await api('GET', '/api/csp-policies/role/<CSP_ROLE_ID>');
 - `inline` 정책은 Role 하나에만 연결합니다(다른 Role에 이미 연결돼 있으면 400). 공유가 필요하면 `custom`을 씁니다.
 - 정의 수정(`PUT /api/csp-policies/id/{id}`): `custom` 문서 수정은 새 기본 버전을 만들고(버전이 5개면 가장 오래된 것 삭제), `inline` 문서 수정은 연결된 Role에 다시 넣습니다. 연결 중에는 이름·ARN을 바꿀 수 없습니다(409). `custom` 생성·수정·삭제는 이름이 `mciam-*`인 정책만 됩니다.
 - 정의 삭제: 연결이 남아 있으면 409. `mciam-*` custom 정책은 AWS에서도 지우는데, IAM 밖에서 붙인 연결이 있으면 409.
-- 동기화(`POST /api/csp-policies/sync`, `{csp_account_id, policy_scope}`): `Local`(기본)은 `mciam-*` 고객 관리형만, `AWS`는 AWS 관리형을 가져옵니다. 이 기능은 **계정의 첫 활성 IdP Config**의 `role_arn`을 쓰므로, 같은 계정에 SAML IdP Config가 먼저 있으면 실패할 수 있습니다.
+- 동기화(`POST /api/csp-policies/sync`, `{csp_account_id, policy_scope}`): `Local`(기본)은 `mciam-*` 고객 관리형만, `AWS`는 AWS 관리형을 가져옵니다. 이 기능은 계정에서 **`role_arn`이 있는 활성 OIDC IdP Config 1개**의 관리용 Role을 씁니다. 이런 Config가 없거나 2개 이상이면 `400 invalid_request`이고, 메시지에 고칠 내용이 나옵니다. SAML·SECRET_KEY Config는 쓰지 않습니다.
 
 **Trust relationships**: 신뢰 정책은 AWS 콘솔에서 고치지 말고 7-5의 점검·재동기화를 쓰세요.
 
@@ -820,7 +820,7 @@ GCP SAML은 Keycloak SAML 클라이언트 ID가 **WIF Provider 리소스 경로�
 | 2 | mc-web-console에 IdP Config 등록, `cspIdpConfigId`·SAML 클라이언트 ID 입력, 진단·readiness·신뢰 정책 점검 화면 없음. CSP Accounts의 Credential Data 예시가 실제 입력값과 다름 | 화면만으로는 일부 작업 불가 | 개발자 도구에서 API |
 | 3 | mc-web-console CSP Accounts의 계정 Validate가 결과에 문제가 있어도 성공처럼 보일 수 있음 | 실패를 놓침 | 응답의 `valid`·`results[].trustPolicy`를 직접 확인(7-3) |
 | 4 | Roles 화면 CSP Role 이름 기본값이 `MCIAM_<역할명>` | `mciam-MCIAM_<역할명>` Role이 생김 | 6-1, 이름을 직접 입력 |
-| 5 | 정책 동기화(`/api/csp-policies/sync`)가 계정의 첫 활성 IdP Config를 씀 | 같은 계정에 SAML IdP Config가 먼저 있으면 실패할 수 있음 | 동기화 동안 SAML IdP Config 비활성화, 또는 정책을 `policy_arn`으로 직접 등록 |
+| 5 | DB에 문서가 없는 정책의 문서 조회(`GET /api/csp-policies/id/{id}/document`)가 계정의 첫 활성 IdP Config를 씀 | 같은 계정에 SAML IdP Config가 먼저 있으면 실패할 수 있음 | AWS 콘솔이나 CLI에서 문서 확인 |
 | 6 | IdP Config 연결 테스트(`/test`)는 AWS OIDC·SECRET_KEY만 지원 | SAML·GCP·Azure는 "not implemented" | 7-3 진단 |
 | 7 | SAML 발급의 STS 세션 이름이 플랫폼 관리자 계정 이름 | CloudTrail만으로 사용자 구분 불가 | mc-iam-manager 로그와 대조 |
 | 8 | Swagger UI(`/swagger/index.html`)가 인증 헤더 없이는 401 | 브라우저에서 바로 열리지 않음 | 개발자 도구에서 API |

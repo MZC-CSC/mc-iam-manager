@@ -174,7 +174,7 @@ The issue and validate APIs take an optional `region`. The region is decided in 
 - Trust policy check / sync: verdicts `ok | missing | mismatch | not_found | error` (+ informational `extra`). Sync changes only the statement that trusts the IdP config provider (`statement_added | action_added | aud_set | aud_removed`) and keeps other statements. Registered roles need `allowRegistered`; management roles are refused.
 - IdP config `test`: AWS OIDC (STS `AssumeRoleWithWebIdentity` with `role_arn`) and AWS `SECRET_KEY`; GCP/Azure OIDC and all SAML tests return "not implemented".
 - Policies (AWS only) are applied in AWS: `managed` (AWS managed ARN, attach/detach only), `custom` (customer managed, shared; IAM can create, version and delete `mciam-*` policies), `inline` (one role only, `PutRolePolicy`). Names that exist in AWS cannot be changed: renaming a `managed` policy (AWS managed ARN) or a `custom` policy with an ARN returns 400 `invalid_request`, and renaming an `inline` policy while it is attached in AWS returns 409 `conflict`. Older `custom` rows without an ARN, and `inline` policies that are not attached in AWS, can be renamed. Omitting `name` or sending the current name is not a rename. Attach/detach body `{csp_role_id, csp_policy_id}`; an AWS failure returns 200 with `result=failed|detach_failed` and the binding keeps `aws_status` / `last_error` until the same request is sent again. Non-`mciam-` roles, `AdministratorAccess` / `IAMFullAccess` / `PowerUserAccess`, and documents allowing `*` or `iam:*` (or using `NotAction`) are refused with 403 `forbidden_policy`.
-- Policy sync (`{csp_account_id, policy_scope}`): `Local` (default) imports `mciam-*` customer managed policies, `AWS` imports AWS managed policies. It uses the account's first active IdP config.
+- Policy sync (`{csp_account_id, policy_scope}`): `Local` (default) imports `mciam-*` customer managed policies, `AWS` imports AWS managed policies. It uses the management credentials of the account's only active OIDC IdP config that has `role_arn`; with none or more than one it returns 400 `invalid_request`. SAML and SECRET_KEY configs are not used.
 - `/api/csp/iam`: writes are blocked (they replaced the whole trust policy without `Federated` / `Condition`). Use `/api/roles/csp` and trust policy sync instead.
 
 ## CSP-Side Setup (Outline)
@@ -207,7 +207,7 @@ At runtime the CSP values (management role, provider ARN, audience) come only fr
 ## Caveats
 
 - The mc-web-console CSP Roles screen sends `roleId` / `policyId` for policy attach and detach, while the API expects `csp_role_id` / `csp_policy_id`, so attaching from that screen fails with 400. Use the API.
-- Policy sync uses the account's first active IdP config, so it can fail when that config is SAML.
+- Reading a policy document from AWS (`GET /api/csp-policies/id/:policyId/document` for a policy without a stored document) uses the account's first active IdP config, so it can fail when that config is SAML.
 - Only the first CSP role of a mapping is used.
 - If several groups grant different roles in the same workspace (and there is no direct assignment), the role with the lowest id is used ([src/repository/user_repository.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/repository/user_repository.go) `FindEffectiveUserRoleInWorkspace`).
 - `/api/auth/temp-credential-csps` returns a fixed list (AWS OIDC/SAML, GCP OIDC, Alibaba OIDC) that does not reflect the matrix above.
