@@ -1,9 +1,11 @@
 package service
 
-// IAM-BUG-066: AWS 정책 문서 조회도 계정의 활성 OIDC Config 1개로 호출하고 관리용 자격증명 캐시를 재사용한다
+// IAM-BUG-066: AWS 정책 문서 조회도 계정의 활성 OIDC Config 1개로 호출하고 관리용 자격증명 캐시를 재사용한다.
+// AWS 에서 읽은 문서도 DB 문서와 같은 형식으로 돌려준다
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -63,7 +65,7 @@ func TestGetPolicyDocument_ConfigSelection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, map[string]interface{}{"document": "%7B%7D"}, doc)
+			assert.Equal(t, map[string]interface{}{}, doc)
 			assert.Equal(t, []string{tc.want}, *used)
 		})
 	}
@@ -72,10 +74,10 @@ func TestGetPolicyDocument_ConfigSelection(t *testing.T) {
 // 기본 버전을 읽고 DB 에 저장하지 않는다 (기존 동작)
 func TestGetPolicyDocument_ReadsDefaultVersionWithoutSaving(t *testing.T) {
 	svc, db, api, account, _ := newSyncFixture(t, []syncCfg{{name: "oidc", method: model.AuthMethodOIDC, roleArn: docTestRoleArn}})
-	api.addPolicy("mciam-a", docTestCustomArn, "v1-doc", 1)
+	api.addPolicy("mciam-a", docTestCustomArn, url.PathEscape(`{"Version":"v1"}`), 1)
 	stored := api.policies[docTestCustomArn]
-	stored.addVersion("v2-doc", true)
-	stored.addVersion("v3-doc", false) // 기본이 아닌 최신 버전은 읽지 않는다
+	stored.addVersion(url.PathEscape(`{"Version":"v2"}`), true)
+	stored.addVersion(url.PathEscape(`{"Version":"v3"}`), false) // 기본이 아닌 최신 버전은 읽지 않는다
 	p := &model.CspPolicy{Name: "mciam-a", CspAccountID: account.ID, PolicyType: model.PolicyTypeCustom, PolicyArn: docTestCustomArn}
 	require.NoError(t, db.Create(p).Error)
 	var before model.CspPolicy
@@ -83,8 +85,7 @@ func TestGetPolicyDocument_ReadsDefaultVersionWithoutSaving(t *testing.T) {
 
 	doc, err := svc.GetPolicyDocument(context.Background(), p.ID)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]interface{}{"document": stored.defaultDoc()}, doc)
-	assert.Equal(t, "v2-doc", stored.defaultDoc())
+	assert.Equal(t, map[string]interface{}{"Version": "v2"}, doc)
 	require.Len(t, api.calls, 2)
 	assert.Equal(t, "getPolicy:"+docTestCustomArn, api.calls[0])
 	assert.True(t, strings.HasPrefix(api.calls[1], "getPolicyVersion:"+docTestCustomArn+":"), api.calls[1])
@@ -134,6 +135,65 @@ func TestGetPolicyDocument_WithoutAwsIgnoresConfigs(t *testing.T) {
 	}
 }
 
+// 같은 정책은 DB 에서 읽든 AWS 에서 읽든 응답이 같다. '+' 는 인코딩되어 오든 그대로 오든 유지된다
+func TestGetPolicyDocument_AwsDocumentMatchesStored(t *testing.T) {
+	const text = `{"Version":"2012-10-17","Id":"문서-1","Statement":[
+		{"Sid":"한글+설명","Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/a+b 100%/${aws:username}/*",
+		 "Condition":{"StringLike":{"aws:PrincipalTag/team":["a+b","c%2Bd"]},"Bool":{"aws:SecureTransport":"true"},"NumericLessThan":{"s3:max-keys":10}}},
+		{"Effect":"Deny","NotAction":["iam:*","sts:*"],"NotResource":["*"]}]}`
+	var stored map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(text), &stored))
+	strict := strings.ReplaceAll(url.QueryEscape(text), "+", "%20") // RFC 3986: 공백 %20, '+' 는 %2B
+	encodings := map[string]string{
+		"+ 를 %2B 로 인코딩": strict,
+		"+ 를 인코딩하지 않음":  strings.ReplaceAll(strict, "%2B", "+"),
+	}
+	for name, raw := range encodings {
+		t.Run(name, func(t *testing.T) {
+			svc, db, api, account, _ := newSyncFixture(t, []syncCfg{{name: "oidc", method: model.AuthMethodOIDC, roleArn: docTestRoleArn}})
+			api.addPolicy("mciam-a", docTestCustomArn, raw, 1)
+			inDB := &model.CspPolicy{Name: "stored", CspAccountID: account.ID, PolicyType: model.PolicyTypeInline, PolicyDoc: stored}
+			inAws := &model.CspPolicy{Name: "mciam-a", CspAccountID: account.ID, PolicyType: model.PolicyTypeCustom, PolicyArn: docTestCustomArn}
+			require.NoError(t, db.Create(inDB).Error)
+			require.NoError(t, db.Create(inAws).Error)
+			var before, after []model.CspPolicy
+			require.NoError(t, db.Order("id").Find(&before).Error)
+
+			fromDB, err := svc.GetPolicyDocument(context.Background(), inDB.ID)
+			require.NoError(t, err)
+			fromAws, err := svc.GetPolicyDocument(context.Background(), inAws.ID)
+			require.NoError(t, err)
+
+			assert.Equal(t, fromDB, fromAws)
+			body, err := json.Marshal(fromAws)
+			require.NoError(t, err)
+			assert.JSONEq(t, text, string(body), "필드와 문자열·배열 형태가 그대로다")
+			require.NoError(t, db.Order("id").Find(&after).Error)
+			assert.Equal(t, before, after, "조회는 DB 를 바꾸지 않는다")
+		})
+	}
+}
+
+// 정책의 계정이 없으면 panic 대신 400 (정책 생성·sync 와 같은 응답)
+func TestGetPolicyDocument_AccountNotFound(t *testing.T) {
+	svc, db, api, _, used := newSyncFixture(t, nil)
+	p := &model.CspPolicy{Name: "orphan", CspAccountID: 9999, PolicyType: model.PolicyTypeManaged, PolicyArn: docTestManagedArn}
+	require.NoError(t, db.Create(p).Error)
+	_, err := svc.GetPolicyDocument(context.Background(), p.ID)
+	requireBindingError(t, err, http.StatusBadRequest, "invalid_request")
+	assert.ErrorContains(t, err, "CSP account not found with ID: 9999")
+	assert.Empty(t, *used)
+	assert.Empty(t, api.calls)
+}
+
+func setAwsDoc(raw string) func(*CspPolicyService, *fakeAwsPolicyAPI) {
+	return func(_ *CspPolicyService, api *fakeAwsPolicyAPI) {
+		for v := range api.policies[docTestManagedArn].docs {
+			api.policies[docTestManagedArn].docs[v] = raw
+		}
+	}
+}
+
 func TestGetPolicyDocument_AwsErrors(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -151,6 +211,11 @@ func TestGetPolicyDocument_AwsErrors(t *testing.T) {
 		{"문서 없음 → 404", func(_ *CspPolicyService, api *fakeAwsPolicyAPI) {
 			api.policies[docTestManagedArn].docs = map[string]string{}
 		}, http.StatusNotFound, "not_found"},
+		{"디코딩 실패 → 502", setAwsDoc("%7B%ZZ"), http.StatusBadGateway, "csp_error"},
+		{"JSON 파싱 실패 → 502", setAwsDoc("%7Bbroken"), http.StatusBadGateway, "csp_error"},
+		{"빈 문자열 → 502", setAwsDoc(""), http.StatusBadGateway, "csp_error"},
+		{"객체가 아닌 JSON(배열) → 502", setAwsDoc("%5B%5D"), http.StatusBadGateway, "csp_error"},
+		{"객체가 아닌 JSON(null) → 502", setAwsDoc("null"), http.StatusBadGateway, "csp_error"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,7 +280,7 @@ func TestGetPolicyDocument_ReusesManagementCredentialCache(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		doc, err := svc.GetPolicyDocument(context.Background(), p.ID)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]interface{}{"document": "%7B%7D"}, doc)
+		assert.Equal(t, map[string]interface{}{}, doc)
 	}
 	assert.Equal(t, []string{"GetPolicy:", "GetPolicyVersion:v7", "GetPolicy:", "GetPolicyVersion:v7"}, httpClient.actions)
 	for _, a := range httpClient.auth {

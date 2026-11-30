@@ -2362,7 +2362,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get the policy document. A document stored in the DB is returned as is, without calling AWS.\nFor a managed or custom policy of an aws account that has an ARN but no stored document, the default version is read from AWS and returned as {\"document\": \"\u003cURL-encoded JSON\u003e\"}; it is not saved. AWS is called with the management role of the account's only active OIDC IdP config that has role_arn.\n400 invalid_request when there is no such config or more than one (SAML and SECRET_KEY configs are not used). 404 not_found when the policy is not registered, does not exist in AWS (GetPolicy), or has no document. 502 csp_error when assuming the role or another AWS call fails.",
+                "description": "Get the policy document. A document stored in the DB is returned as is, without calling AWS.\nFor a managed or custom policy of an aws account that has an ARN but no stored document, the default version is read from AWS and returned as a policy JSON object in the same format as a stored document (no \"document\" wrapper); it is not saved. AWS is called with the management role of the account's only active OIDC IdP config that has role_arn.\n400 invalid_request when there is no such config or more than one (SAML and SECRET_KEY configs are not used), or the CSP account does not exist. 404 not_found when the policy is not registered, does not exist in AWS (GetPolicy), or has no document. 502 csp_error when assuming the role or another AWS call fails, or the document from AWS cannot be decoded or parsed.",
                 "consumes": [
                     "application/json"
                 ],

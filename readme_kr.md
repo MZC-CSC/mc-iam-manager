@@ -415,7 +415,7 @@ CSP 정책(AWS IAM 정책)은 IAM Manager 에 등록하고 CSP 역할에 연결�
 | 생성 | `POST /api/csp-policies` | `{name, csp_account_id, policy_type, policy_arn?, policy_doc?, description?}` | `201 CspPolicy` |
 | 수정 | `PUT /api/csp-policies/id/{policyId}` | `{name?, policy_arn?, policy_doc?, description?}`(바꿀 것만) | `200` `CspPolicy` 필드 + `bindingResults[]` + `warnings[]` |
 | 삭제 | `DELETE /api/csp-policies/id/{policyId}` | - | `204` |
-| 문서 | `GET /api/csp-policies/id/{policyId}/document` | - | DB 에 저장된 문서. 저장된 문서가 없는 `managed`·`custom` 은 AWS 에서 읽어 `{document: "<URL 인코딩 JSON>"}` (DB 에 저장하지 않는다). AWS 에서 읽을 때는 sync 와 같은 IdP Config 규칙을 쓴다(정확히 1개가 아니면 `400`) |
+| 문서 | `GET /api/csp-policies/id/{policyId}/document` | - | DB 에 저장된 문서. 저장된 문서가 없는 `managed`·`custom` 은 AWS 에서 읽어 DB 문서와 같은 형식의 정책 JSON 으로 돌려준다(`document` 래퍼 없음, DB 에 저장하지 않는다). AWS 에서 읽을 때는 sync 와 같은 IdP Config 규칙을 쓴다(정확히 1개가 아니면 `400`) |
 | 역할의 정책 | `GET /api/csp-policies/role/{roleId}` | - | `CspPolicy` 필드 + `aws_status`(`applied`/`failed`/`detach_failed`/빈 값) + `last_error` + `applied_at` |
 | 연결 | `POST /api/csp-policies/attach` | `{csp_role_id, csp_policy_id}`(숫자) | `200 {result: applied\|failed, cspRoleId, cspPolicyId, awsStatus, errorCode?, message, warnings[]}` |
 | 해제 | `POST /api/csp-policies/detach` | `{csp_role_id, csp_policy_id}` | `200 {result: detached\|detach_failed, ...}` |

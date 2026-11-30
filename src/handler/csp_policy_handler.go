@@ -340,8 +340,8 @@ func (h *CspPolicyHandler) GetRolePolicies(c echo.Context) error {
 // GetPolicyDocument godoc
 // @Summary Get policy document
 // @Description Get the policy document. A document stored in the DB is returned as is, without calling AWS.
-// @Description For a managed or custom policy of an aws account that has an ARN but no stored document, the default version is read from AWS and returned as {"document": "<URL-encoded JSON>"}; it is not saved. AWS is called with the management role of the account's only active OIDC IdP config that has role_arn.
-// @Description 400 invalid_request when there is no such config or more than one (SAML and SECRET_KEY configs are not used). 404 not_found when the policy is not registered, does not exist in AWS (GetPolicy), or has no document. 502 csp_error when assuming the role or another AWS call fails.
+// @Description For a managed or custom policy of an aws account that has an ARN but no stored document, the default version is read from AWS and returned as a policy JSON object in the same format as a stored document (no "document" wrapper); it is not saved. AWS is called with the management role of the account's only active OIDC IdP config that has role_arn.
+// @Description 400 invalid_request when there is no such config or more than one (SAML and SECRET_KEY configs are not used), or the CSP account does not exist. 404 not_found when the policy is not registered, does not exist in AWS (GetPolicy), or has no document. 502 csp_error when assuming the role or another AWS call fails, or the document from AWS cannot be decoded or parsed.
 // @Tags csp-policies
 // @Accept json
 // @Produce json

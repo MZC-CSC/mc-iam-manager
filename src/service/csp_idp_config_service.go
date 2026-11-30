@@ -319,15 +319,6 @@ func (s *CspIdpConfigService) testAwsSecretKeyConnection(ctx context.Context, id
 	return nil
 }
 
-// GetActiveIdpConfigsByAccountID 특정 계정의 활성 IDP 설정 목록 조회
-func (s *CspIdpConfigService) GetActiveIdpConfigsByAccountID(accountID uint) ([]*model.CspIdpConfig, error) {
-	configs, err := s.cspIdpConfigRepo.GetActiveByAccountID(accountID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get active IDP configs: %w", err)
-	}
-	return configs, nil
-}
-
 // GetIdpConfigsByAuthMethod 인증 방식별 IDP 설정 목록 조회
 func (s *CspIdpConfigService) GetIdpConfigsByAuthMethod(authMethod model.AuthMethodType) ([]*model.CspIdpConfig, error) {
 	configs, err := s.cspIdpConfigRepo.GetByAuthMethod(authMethod)

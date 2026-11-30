@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -197,6 +199,10 @@ func (s *CspPolicyService) GetPolicyDocument(ctx context.Context, policyID uint)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get CSP account: %w", err)
 		}
+		if account == nil {
+			// 정책 생성·sync 와 같은 응답
+			return nil, bindingErr(http.StatusBadRequest, "invalid_request", "CSP account not found with ID: %d", policy.CspAccountID)
+		}
 
 		if account.CspType == "aws" {
 			return s.getAwsPolicyDocument(ctx, account, policy.PolicyArn)
@@ -236,16 +242,31 @@ func (s *CspPolicyService) getAwsPolicyDocument(ctx context.Context, account *mo
 		return nil, bindingErr(http.StatusBadGateway, "csp_error", "failed to get policy version: %v", err)
 	}
 
-	// URL 디코딩 및 JSON 파싱
-	if versionResult.PolicyVersion.Document != nil {
-		// AWS는 URL 인코딩된 JSON을 반환
-		// 여기서는 간단히 string으로 반환 (실제로는 파싱 필요)
-		return map[string]interface{}{
-			"document": *versionResult.PolicyVersion.Document,
-		}, nil
+	if versionResult.PolicyVersion.Document == nil {
+		return nil, bindingErr(http.StatusNotFound, "not_found", "policy document not found")
 	}
+	doc, err := decodeAwsPolicyDocument(*versionResult.PolicyVersion.Document)
+	if err != nil {
+		return nil, bindingErr(http.StatusBadGateway, "csp_error", "failed to read the document of policy %s: %v", policyArn, err)
+	}
+	return doc, nil
+}
 
-	return nil, bindingErr(http.StatusNotFound, "not_found", "policy document not found")
+// decodeAwsPolicyDocument AWS 가 돌려준 퍼센트 인코딩(RFC 3986) JSON 을 DB 문서와 같은 형식으로 바꾼다.
+// QueryUnescape 는 '+' 를 공백으로 바꾸므로 쓰지 않는다. struct 로 옮기지 않아 모든 필드와 문자열·배열 형태가 그대로 남는다
+func decodeAwsPolicyDocument(raw string) (map[string]interface{}, error) {
+	decoded, err := url.PathUnescape(raw)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode: %w", err)
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal([]byte(decoded), &doc); err != nil {
+		return nil, fmt.Errorf("failed to parse JSON: %w", err)
+	}
+	if doc == nil { // JSON null
+		return nil, fmt.Errorf("document is not a JSON object")
+	}
+	return doc, nil
 }
 
 // GetManagedPoliciesByAccountID 특정 계정의 관리형 정책 목록 조회
