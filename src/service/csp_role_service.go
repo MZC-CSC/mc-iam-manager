@@ -11,10 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/m-cmp/mc-iam-manager/constants"
-	"github.com/m-cmp/mc-iam-manager/csp"
 	"github.com/m-cmp/mc-iam-manager/model"
 	"github.com/m-cmp/mc-iam-manager/repository"
-	"github.com/m-cmp/mc-iam-manager/util"
 	"gorm.io/gorm"
 )
 
@@ -40,31 +38,9 @@ func NewCspRoleService(db *gorm.DB, keycloakService KeycloakService) *CspRoleSer
 	}
 }
 
-// GetAllCSPRoles 모든 CSP 역할을 조회합니다. (AWS API live 조회)
-func (s *CspRoleService) GetAllCSPRoles(ctx context.Context, cspType string) ([]*model.CspRole, error) {
-	roles, err := s.cspRoleRepo.FindAll()
-	if err != nil {
-		log.Printf("Failed to get CSP roles: %v", err)
-		return nil, err
-	}
-
-	return roles, nil
-}
-
 // ListCspRolesFromDB DB에 저장된 모든 CspRole 레코드를 조회합니다.
 func (s *CspRoleService) ListCspRolesFromDB() ([]*model.CspRole, error) {
 	return s.cspRoleRepo.FindAllFromDB()
-}
-
-// CSP 역할 목록 중 MCIAM_ 접두사를 가진 역할만 조회합니다.
-func (s *CspRoleService) GetMciamCSPRoles(ctx context.Context, cspType string) ([]*model.CspRole, error) {
-	roles, err := s.cspRoleRepo.FindMciamRoleFromCsp(cspType)
-	if err != nil {
-		log.Printf("Failed to get CSP roles: %v", err)
-		return nil, err
-	}
-
-	return roles, nil
 }
 
 // CreateCspRole CSP 역할을 생성합니다.
@@ -316,11 +292,6 @@ func applyAwsRoleToModel(role *model.CspRole, idpIdentifier string, getRoleResul
 
 // --- 기존 public 메서드 (변경 없음) ---
 
-// GetCspRoles CSP 역할 목록을 조회합니다.
-func (s *CspRoleService) GetCspRoles(cspType string) ([]*model.CspRole, error) {
-	return s.cspRoleRepo.FindMciamRoleFromCsp(cspType)
-}
-
 // GetCspRoleByID ID로 CSP 역할을 조회합니다.
 func (s *CspRoleService) GetCspRoleByID(id uint) (*model.CspRole, error) {
 	return s.cspRoleRepo.GetRoleByID(id)
@@ -396,120 +367,6 @@ func (s *CspRoleService) CleanupExpiredCredentials() error {
 	return s.tempCredentialRepo.DeleteExpiredCredentials()
 }
 
-// UpdateCSPRole CSP 역할 정보를 수정합니다.
-func (s *CspRoleService) UpdateCSPRole(role *model.CspRole) error {
-	err := s.cspRoleRepo.UpdateCSPRole(role)
-	if err != nil {
-		log.Printf("Failed to update CSP role: %v", err)
-		return err
-	}
-	return nil
-}
-
-// AddPermissionsToCSPRole CSP 역할에 권한을 추가합니다.
-func (s *CspRoleService) AddPermissionsToCSPRole(roleID string, permissions []string) error {
-	err := s.cspRoleRepo.AddPermissionsToCSPRole(roleID, permissions)
-	if err != nil {
-		log.Printf("Failed to add permissions to CSP role: %v", err)
-		return err
-	}
-	return nil
-}
-
-// RemovePermissionsFromCSPRole CSP 역할에서 권한을 제거합니다.
-func (s *CspRoleService) RemovePermissionsFromCSPRole(roleID string, permissions []string) error {
-	err := s.cspRoleRepo.RemovePermissionsFromCSPRole(roleID, permissions)
-	if err != nil {
-		log.Printf("Failed to remove permissions from CSP role: %v", err)
-		return err
-	}
-	return nil
-}
-
-// GetCSPRolePermissions CSP 역할의 권한 목록을 조회합니다.
-func (s *CspRoleService) GetCSPRolePermissions(roleID string) ([]string, error) {
-	permissions, err := s.cspRoleRepo.GetCSPRolePermissions(roleID)
-	if err != nil {
-		log.Printf("Failed to get CSP role permissions: %v", err)
-		return nil, err
-	}
-	return permissions, nil
-}
-
-// GetRolePolicies 역할의 정책 목록 조회
-func (s *CspRoleService) GetRolePolicies(ctx context.Context, roleName string, cspType string) (*model.CspRole, error) {
-	role, err := s.cspRoleRepo.GetCspRoleByName(roleName, cspType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get role: %w", err)
-	}
-
-	managedPolicies, err := s.cspRoleRepo.ListAttachedRolePolicies(ctx, roleName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list attached role policies: %w", err)
-	}
-
-	inlinePolicies, err := s.cspRoleRepo.ListRolePolicies(ctx, roleName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list role policies: %w", err)
-	}
-
-	role.Permissions = managedPolicies
-	role.Permissions = append(role.Permissions, inlinePolicies...)
-	return role, nil
-}
-
-// GetRolePolicy 역할의 특정 인라인 정책 조회
-func (s *CspRoleService) GetRolePolicy(ctx context.Context, roleName string, policyName string) (*csp.RolePolicy, error) {
-	return s.cspRoleRepo.GetRolePolicy(ctx, roleName, policyName)
-}
-
-// PutRolePolicy 역할에 인라인 정책 추가/수정
-func (s *CspRoleService) PutRolePolicy(ctx context.Context, roleName string, policyName string, policy *csp.RolePolicy) error {
-	return s.cspRoleRepo.PutRolePolicy(ctx, roleName, policyName, policy)
-}
-
-// DeleteRolePolicy 역할에서 인라인 정책 삭제
-func (s *CspRoleService) DeleteRolePolicy(ctx context.Context, roleName string, policyName string) error {
-	return s.cspRoleRepo.DeleteRolePolicy(ctx, roleName, policyName)
-}
-
-// CreateOrUpdateCspRole CSP 역할을 생성하거나 업데이트합니다.
-func (s *CspRoleService) CreateOrUpdateCspRole(req *model.CreateCspRoleRequest) (*model.CspRole, error) {
-	if req.ID == "" {
-		cspRole, err := s.GetCspRoleByName(req.CspRoleName, req.CspType)
-		if err != nil {
-			if err != gorm.ErrRecordNotFound {
-				return nil, fmt.Errorf("failed to get CSP role by name at CreateOrUpdateCspRole: %w", err)
-			}
-		}
-		if cspRole != nil {
-			return cspRole, nil
-		}
-		return s.CreateCspRole(req)
-	}
-
-	id, err := util.StringToUint(req.ID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert ID to uint: %w", err)
-	}
-	cspRole := &model.CspRole{
-		ID:            id,
-		Name:          req.CspRoleName,
-		Description:   req.Description,
-		CspType:       req.CspType,
-		IdpIdentifier: req.IdpIdentifier,
-		IamIdentifier: req.IamIdentifier,
-		Status:        req.Status,
-		Path:          req.Path,
-		IamRoleId:     req.IamRoleId,
-	}
-	err = s.UpdateCSPRole(cspRole)
-	if err != nil {
-		return nil, err
-	}
-	return cspRole, nil
-}
-
 // CreateCspRoles 복수 CSP 역할을 생성합니다.
 func (s *CspRoleService) CreateCspRoles(req *model.CreateCspRolesRequest) ([]*model.CspRole, error) {
 	var createdRoles []*model.CspRole
@@ -521,15 +378,6 @@ func (s *CspRoleService) CreateCspRoles(req *model.CreateCspRolesRequest) ([]*mo
 		createdRoles = append(createdRoles, createdRole)
 	}
 	return createdRoles, nil
-}
-
-// GetCspRoleByName 이름으로 CSP 역할을 조회합니다.
-func (s *CspRoleService) GetCspRoleByName(roleName string, cspType string) (*model.CspRole, error) {
-	role, err := s.cspRoleRepo.GetCspRoleByName(roleName, cspType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get CSP role by name: %w", err)
-	}
-	return role, nil
 }
 
 // 이름으로 cspRole 목록을 조회합니다. 같은이름의 다른 cspType의 cspRole도 조회합니다.
