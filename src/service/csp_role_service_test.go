@@ -66,7 +66,7 @@ func TestGetAwsSamlAssumeRolePolicyDocument_Success(t *testing.T) {
 		CspRoleName:   "mciam-admin-saml",
 		CspType:       "aws",
 		AuthMethod:    constants.AuthMethodSAML,
-		IdpIdentifier: "arn:aws:iam::050864702683:saml-provider/mcmp-dev-cscmzc-com-saml",
+		IdpIdentifier: "arn:aws:iam::123456789012:saml-provider/mcmp-dev-cscmzc-com-saml",
 	}
 
 	doc, err := getAwsSamlAssumeRolePolicyDocument(req)

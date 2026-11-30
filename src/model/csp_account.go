@@ -26,7 +26,7 @@ func (CspAccount) TableName() string {
 // AWS AccountInfo 예시:
 //
 //	{
-//	  "account_id": "050864702683",
+//	  "account_id": "123456789012",
 //	  "alias": "my-aws-account",
 //	  "region": "ap-northeast-2"
 //	}
