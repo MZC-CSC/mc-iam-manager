@@ -2187,8 +2187,16 @@ type kcProtocolMapperForService struct {
 	Config         map[string]string `json:"config"`
 }
 
+// kcClientForService Keycloak client 응답 중 확인에 쓰는 값 (service 패키지 내)
+type kcClientForService struct {
+	ID       string `json:"id"`
+	ClientID string `json:"clientId"`
+}
+
 // CheckSAMLClientConfig Keycloak SAML 클라이언트 존재 및 protocol mapper 구성 확인
 // AWS SAML 연동에 필요한 클라이언트와 Role attribute mapper가 설정되어 있는지 검증한다.
+// 정상 응답에서 클라이언트나 mapper 가 없는 것을 확인했을 때만 ErrSAMLConfigMissing 이다.
+// 로그인·조회 실패와 잘못된 응답(배열이 아님, null, 필요한 값 없음)은 일반 오류다.
 func (s *keycloakService) CheckSAMLClientConfig(ctx context.Context, clientID string) (string, error) {
 	adminToken, err := config.KC.LoginAdmin(ctx)
 	if err != nil {
@@ -2199,18 +2207,35 @@ func (s *keycloakService) CheckSAMLClientConfig(ctx context.Context, clientID st
 	kcHost := config.KC.Host
 
 	// 1. 클라이언트 존재 확인
-	clientsURL := fmt.Sprintf("%s/admin/realms/%s/clients?clientId=%s", kcHost, realm, clientID)
+	// clientId 는 저장된 값 그대로 조회한다. 인코딩하지 않으면 +, &, #, % 가 다른 값이나 다른 파라미터로 바뀐다
+	clientsURL := fmt.Sprintf("%s/admin/realms/%s/clients?clientId=%s", kcHost, realm, url.QueryEscape(clientID))
 	clientsResp, err := kcAdminGetRequest(ctx, clientsURL, adminToken.AccessToken)
 	if err != nil {
 		return "", fmt.Errorf("Keycloak 클라이언트 조회 실패: %v", err)
 	}
 
-	var clients []map[string]interface{}
-	if err := json.Unmarshal(clientsResp, &clients); err != nil || len(clients) == 0 {
-		return "", fmt.Errorf("SAML 클라이언트 '%s' 없음 — Keycloak에 SAML 클라이언트 생성 필요 (KEYCLOAK-AWS-SAML-SETUP.md 참조)", clientID)
+	var clients []*kcClientForService
+	if err := json.Unmarshal(clientsResp, &clients); err != nil {
+		return "", fmt.Errorf("Keycloak 클라이언트 응답 파싱 실패: %v", err)
 	}
-	kcClientID, ok := clients[0]["id"].(string)
-	if !ok || kcClientID == "" {
+	if clients == nil { // JSON null
+		return "", fmt.Errorf("Keycloak 클라이언트 응답이 배열이 아님")
+	}
+	// clientId 가 정확히 같은 클라이언트만 쓴다 (다른 클라이언트의 mapper 로 통과하지 않게)
+	var client *kcClientForService
+	for _, c := range clients {
+		if c == nil || c.ClientID == "" {
+			return "", fmt.Errorf("Keycloak 클라이언트 응답에 clientId 가 없는 항목이 있음")
+		}
+		if client == nil && c.ClientID == clientID {
+			client = c
+		}
+	}
+	if client == nil {
+		return "", samlConfigMissingErrorf("SAML 클라이언트 '%s' 없음 — Keycloak에 SAML 클라이언트 생성 필요 (KEYCLOAK-AWS-SAML-SETUP.md 참조)", clientID)
+	}
+	kcClientID := client.ID
+	if kcClientID == "" {
 		return "", fmt.Errorf("SAML 클라이언트 ID 파싱 실패")
 	}
 
@@ -2221,9 +2246,17 @@ func (s *keycloakService) CheckSAMLClientConfig(ctx context.Context, clientID st
 		return "", fmt.Errorf("Protocol mapper 조회 실패: %v", err)
 	}
 
-	var mappers []kcProtocolMapperForService
+	var mappers []*kcProtocolMapperForService
 	if err := json.Unmarshal(mappersResp, &mappers); err != nil {
 		return "", fmt.Errorf("Protocol mapper 파싱 실패: %v", err)
+	}
+	if mappers == nil { // JSON null
+		return "", fmt.Errorf("Protocol mapper 응답이 배열이 아님")
+	}
+	for _, m := range mappers {
+		if m == nil || m.ProtocolMapper == "" {
+			return "", fmt.Errorf("Protocol mapper 응답에 protocolMapper 가 없는 항목이 있음")
+		}
 	}
 
 	// Role attribute mapper 확인 (CSP SAML Role 전달용)
@@ -2235,7 +2268,7 @@ func (s *keycloakService) CheckSAMLClientConfig(ctx context.Context, clientID st
 		}
 	}
 	if !hasRoleMapper {
-		return "", fmt.Errorf("Role attribute mapper 없음 — saml-role-list-mapper 또는 saml-hardcode-attribute-mapper 설정 필요")
+		return "", samlConfigMissingErrorf("Role attribute mapper 없음 — saml-role-list-mapper 또는 saml-hardcode-attribute-mapper 설정 필요")
 	}
 
 	mapperNames := make([]string, 0, len(mappers))

@@ -571,6 +571,24 @@ func idpConfigIDString(role *model.CspRole) string {
 	return fmt.Sprintf("%d", *role.CspIdpConfigID)
 }
 
+// ErrSAMLConfigMissing SAML 발급에 필요한 설정(saml_client_id, Keycloak SAML 클라이언트·Role mapper)이 없는 것을 확인함.
+// errors.Is 로 판별한다. Keycloak 로그인·조회·응답 오류처럼 확인하지 못한 경우에는 쓰지 않는다.
+var ErrSAMLConfigMissing = errors.New("SAML configuration is missing")
+
+// SAMLConfigMissingError 무엇이 없는지와 조치를 담는 오류. 응답에 나가므로 token·secret·외부 응답 본문을 넣지 않는다
+type SAMLConfigMissingError struct {
+	Msg string
+}
+
+func (e *SAMLConfigMissingError) Error() string { return e.Msg }
+
+// Is errors.Is(err, ErrSAMLConfigMissing)
+func (e *SAMLConfigMissingError) Is(target error) bool { return target == ErrSAMLConfigMissing }
+
+func samlConfigMissingErrorf(format string, args ...interface{}) error {
+	return &SAMLConfigMissingError{Msg: fmt.Sprintf(format, args...)}
+}
+
 // samlClientIDMissingError CspRole 에 extendedConfig.saml_client_id 가 없을 때의 설정 누락 오류.
 // SAML 클라이언트 ID 는 CspRole 에서만 읽는다(env 대체 없음). 예시 값은 AWS 만 고정값이 있다.
 func samlClientIDMissingError(cspRoleID uint, cspType string) error {
@@ -578,7 +596,7 @@ func samlClientIDMissingError(cspRoleID uint, cspType string) error {
 	if cspType == "aws" {
 		example = awsSamlClientIDExample
 	}
-	return fmt.Errorf("[설정 누락: DB] CspRole(id=%d)에 saml_client_id 미등록. "+
+	return samlConfigMissingErrorf("[설정 누락: DB] CspRole(id=%d)에 saml_client_id 미등록. "+
 		"조치: PUT /api/roles/csp/id/%d {\"extendedConfig\":{\"saml_client_id\":\"%s\"}}",
 		cspRoleID, cspRoleID, example)
 }
