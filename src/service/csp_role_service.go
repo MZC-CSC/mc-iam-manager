@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strings"
 	"text/template"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -47,9 +46,9 @@ func (s *CspRoleService) ListCspRolesFromDB() ([]*model.CspRole, error) {
 // CSP role(클라우드 IAM 역할) + Keycloak client 설정을 추상적으로 처리합니다.
 // CSP별 구현은 private 메서드로 디스패치합니다.
 func (s *CspRoleService) CreateCspRole(req *model.CreateCspRoleRequest) (*model.CspRole, error) {
-	// 1. prefix 정규화
-	if !strings.HasPrefix(req.CspRoleName, constants.CspRoleNamePrefix) {
-		req.CspRoleName = constants.CspRoleNamePrefix + req.CspRoleName
+	// 1. 이름 정규화·검사 (cspRoles 경로와 같은 규칙). 어긋나면 아무것도 호출하거나 쓰지 않는다
+	if err := normalizeCreateCspRoleName(req); err != nil {
+		return nil, err
 	}
 
 	// 관리용 Role(IdP Config role_arn)은 CspRole 로 등록하지 않는다 (409)
@@ -368,7 +367,14 @@ func (s *CspRoleService) CleanupExpiredCredentials() error {
 }
 
 // CreateCspRoles 복수 CSP 역할을 생성합니다.
+// 이름은 처리 전에 모두 검사한다 (뒤 항목의 이름 오류로 400 을 돌려주면서 앞 항목이 남지 않게).
+// 이름 외의 오류는 순서대로 처리하다가 멈추므로, 앞에서 처리한 항목은 남는다.
 func (s *CspRoleService) CreateCspRoles(req *model.CreateCspRolesRequest) ([]*model.CspRole, error) {
+	for i := range req.CspRoles {
+		if err := normalizeCreateCspRoleName(&req.CspRoles[i]); err != nil {
+			return nil, fmt.Errorf("cspRoles[%d]: %w", i, err)
+		}
+	}
 	var createdRoles []*model.CspRole
 	for _, cspRoleReq := range req.CspRoles {
 		createdRole, err := s.CreateCspRole(&cspRoleReq)

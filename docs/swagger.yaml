@@ -7075,7 +7075,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create a new csp role
+      description: |-
+        Create a new csp role. cspRoleName is required: surrounding spaces are removed, and "mciam-" is added unless the name already starts with it.
+        For aws, the final name (with the prefix) must be 1-64 characters of letters, digits and +=,.@_-. An invalid name returns 400 before anything is created or saved.
       operationId: createCspRole
       parameters:
       - description: CSP Role Creation Info
@@ -7402,7 +7404,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create multiple new csp roles
+      description: |-
+        Create multiple new csp roles. The name rules are the same as for POST /api/roles/csp. All names are checked first: if any name is invalid, 400 is returned and none of the items are processed.
+        Other errors stop at the failing item; items processed before it are kept.
       operationId: createCspRoles
       parameters:
       - description: Multiple CSP Role Creation Info

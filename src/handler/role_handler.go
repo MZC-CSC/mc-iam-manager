@@ -852,7 +852,8 @@ func (h *RoleHandler) CreateWorkspaceRole(c echo.Context) error {
 }
 
 // @Summary Create csp role
-// @Description Create a new csp role
+// @Description Create a new csp role. cspRoleName is required: surrounding spaces are removed, and "mciam-" is added unless the name already starts with it.
+// @Description For aws, the final name (with the prefix) must be 1-64 characters of letters, digits and +=,.@_-. An invalid name returns 400 before anything is created or saved.
 // @Tags roles
 // @Accept json
 // @Produce json
@@ -2299,7 +2300,8 @@ func (h *RoleHandler) GetCspRoleMappings(c echo.Context) error {
 }
 
 // @Summary Create multiple csp roles
-// @Description Create multiple new csp roles
+// @Description Create multiple new csp roles. The name rules are the same as for POST /api/roles/csp. All names are checked first: if any name is invalid, 400 is returned and none of the items are processed.
+// @Description Other errors stop at the failing item; items processed before it are kept.
 // @Tags roles
 // @Accept json
 // @Produce json

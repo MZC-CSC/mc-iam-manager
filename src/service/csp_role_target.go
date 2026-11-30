@@ -90,6 +90,19 @@ func validateTargetCspRoleName(name, cspType string) error {
 	return nil
 }
 
+// normalizeCreateCspRoleName 생성 요청의 이름을 정규화하고 검사한다. 길이는 접두사를 붙인 최종 이름으로 본다 (IAM-BUG-062)
+func normalizeCreateCspRoleName(req *model.CreateCspRoleRequest) error {
+	name, err := NormalizeTargetCspRoleName(req.CspRoleName)
+	if err != nil {
+		return err
+	}
+	if err := validateTargetCspRoleName(name, req.CspType); err != nil {
+		return err
+	}
+	req.CspRoleName = name
+	return nil
+}
+
 // roleNameFromArn arn:aws:iam::<account>:role/<path/>name → name
 func roleNameFromArn(arn string) string {
 	i := strings.LastIndex(arn, "/")
