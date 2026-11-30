@@ -206,6 +206,7 @@ func (h *CspPolicyHandler) DeleteCspPolicy(c echo.Context) error {
 // SyncCspPolicies godoc
 // @Summary Sync CSP policies from cloud
 // @Description Import policies from the CSP. AWS managed policies are stored as managed; customer managed policies are imported only when named mciam-* (as custom). Existing rows are matched by ARN within the account
+// @Description AWS is called with the management role of the account's only active OIDC IdP config that has role_arn. 400 invalid_request when there is none or more than one (SAML and SECRET_KEY configs are not used). 502 csp_error when assuming the role or listing policies fails.
 // @Tags csp-policies
 // @Accept json
 // @Produce json
@@ -213,6 +214,7 @@ func (h *CspPolicyHandler) DeleteCspPolicy(c echo.Context) error {
 // @Success 200 {array} model.CspPolicy
 // @Failure 400 {object} map[string]string
 // @Failure 500 {object} map[string]string
+// @Failure 502 {object} map[string]string
 // @Security BearerAuth
 // @Router /api/csp-policies/sync [post]
 // @Id syncCspPolicies

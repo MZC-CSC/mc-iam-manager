@@ -402,6 +402,7 @@ CSP 정책(AWS IAM 정책)은 IAM Manager 에 등록하고 CSP 역할에 연결�
   - 이미 여러 역할에 연결된 inline 정책(기존 데이터)의 문서 수정
 - 이름 변경: AWS 에 실제로 있는 이름은 바꿀 수 없다. `managed`(AWS 관리형 ARN)와 ARN 이 있는 `custom` 은 `400` 이다. ARN 이 없는 이전 `custom` 행은 DB 이름만 바뀐다. `inline` 은 사용 중이면 `409 conflict`, 아니면 바꿀 수 있다. `name` 을 보내지 않거나 지금과 같은 이름을 보내면 이름 변경으로 보지 않는다.
 - Sync(`POST /api/csp-policies/sync`)는 CSP 계정 1개의 정책을 가져온다. `policy_scope: "Local"`(기본값)은 `mciam-*` 고객 관리형 정책만 `custom` 으로, `AWS` 는 AWS 관리형 정책을 `managed` 로, `All` 은 둘 다 가져온다. 계정 + ARN 으로 기존 행과 맞춘다.
+  - AWS 는 계정에서 `role_arn` 이 있는 활성 OIDC IdP Config 1개의 관리용 Role 로 호출한다. 이런 Config 가 없거나 2개 이상이면 `400 invalid_request` 이고, 메시지에 고칠 내용을 안내한다. SAML·SECRET_KEY Config 는 쓰지 않는다.
 
 ### API 목록
 
