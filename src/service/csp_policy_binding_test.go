@@ -28,6 +28,27 @@ type fakeAwsPolicyAPI struct {
 	calls                                                            []string
 	attachErr, detachErr, putErr, deleteErr                          error
 	lastPutDoc, lastPutName, lastAttachArn                           string
+	listPoliciesPages                                                [][]iamtypes.Policy // sync: 페이지별 정책
+	listPoliciesErr                                                  error
+}
+
+func (f *fakeAwsPolicyAPI) ListPolicies(_ context.Context, in *iam.ListPoliciesInput, _ ...func(*iam.Options)) (*iam.ListPoliciesOutput, error) {
+	f.calls = append(f.calls, "listPolicies:"+string(in.Scope)+":"+aws.ToString(in.Marker))
+	if f.listPoliciesErr != nil {
+		return nil, f.listPoliciesErr
+	}
+	page := 0
+	if in.Marker != nil {
+		page = 1
+	}
+	out := &iam.ListPoliciesOutput{}
+	if page < len(f.listPoliciesPages) {
+		out.Policies = f.listPoliciesPages[page]
+	}
+	if page == 0 && len(f.listPoliciesPages) > 1 {
+		out.IsTruncated, out.Marker = true, aws.String("next")
+	}
+	return out, nil
 }
 
 func (f *fakeAwsPolicyAPI) AttachRolePolicy(_ context.Context, in *iam.AttachRolePolicyInput, _ ...func(*iam.Options)) (*iam.AttachRolePolicyOutput, error) {

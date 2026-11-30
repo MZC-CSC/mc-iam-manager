@@ -95,41 +95,11 @@ func (s *CspPolicyService) SyncPoliciesFromCloud(ctx context.Context, req *model
 
 // syncAwsPolicies AWS에서 정책 동기화
 func (s *CspPolicyService) syncAwsPolicies(ctx context.Context, account *model.CspAccount, scope string) ([]*model.CspPolicy, error) {
-	// IDP 설정을 통해 임시 자격 증명 획득
-	idpConfigs, err := s.cspIdpConfigService.GetActiveIdpConfigsByAccountID(account.ID)
+	// 계정의 관리용 자격증명: 다른 정책 API 와 같은 규칙(활성 OIDC Config 1개)과 Config 별 캐시를 쓴다 (IAM-BUG-061)
+	iamClient, err := s.accountPolicyClient(ctx, account.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get IDP configs: %w", err)
+		return nil, err
 	}
-	if len(idpConfigs) == 0 {
-		return nil, bindingErr(http.StatusBadRequest, "invalid_request", "no active IDP config found for account")
-	}
-
-	// 첫 번째 활성 IDP 설정 사용
-	idpConfig := idpConfigs[0]
-
-	// 임시 자격 증명 획득
-	tempCred, err := s.cspIdpConfigService.AssumeRoleWithIdpConfig(ctx, idpConfig.ID,
-		idpConfig.Config["role_arn"],
-		"mciam-policy-sync",
-		3600)
-	if err != nil {
-		return nil, bindingErr(http.StatusBadGateway, "csp_error", "failed to assume role: %v", err)
-	}
-
-	// AWS IAM 클라이언트 생성
-	cfg, err := config.LoadDefaultConfig(ctx,
-		config.WithRegion(tempCred.Region),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
-			tempCred.AccessKeyId,
-			tempCred.SecretAccessKey,
-			tempCred.SessionToken,
-		)),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load AWS config: %w", err)
-	}
-
-	iamClient := iam.NewFromConfig(cfg)
 
 	// 정책 목록 조회
 	var policyScope iamtypes.PolicyScopeType

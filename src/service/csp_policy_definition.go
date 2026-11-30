@@ -453,7 +453,8 @@ func mustJSON(doc map[string]interface{}) string {
 	return string(b)
 }
 
-// accountPolicyClient 정책 계정의 활성 aws OIDC IdP Config 로 관리용 자격증명을 받는다 (1개가 아니면 400)
+// accountPolicyClient 정책 계정의 활성 OIDC IdP Config(role_arn 있음)로 관리용 자격증명을 받는다 (1개가 아니면 400).
+// 고객 관리형 정책의 생성·문서 수정·삭제와 정책 sync 가 함께 쓴다
 func (s *CspPolicyService) accountPolicyClient(ctx context.Context, accountID uint) (awsPolicyAPI, error) {
 	configs, err := s.cspIdpConfigRepo.GetActiveByAccountID(accountID)
 	if err != nil {
@@ -465,8 +466,17 @@ func (s *CspPolicyService) accountPolicyClient(ctx context.Context, accountID ui
 			candidates = append(candidates, cfg)
 		}
 	}
-	if len(candidates) != 1 {
-		return nil, bindingErr(http.StatusBadRequest, "invalid_request", "CSP account %d needs exactly one active OIDC IdP config with role_arn (found %d)", accountID, len(candidates))
+	switch {
+	case len(candidates) == 0:
+		return nil, bindingErr(http.StatusBadRequest, "invalid_request",
+			"CSP account %d needs exactly one active OIDC IdP config with role_arn (found 0); add or activate one, or set its role_arn (SAML and SECRET_KEY configs are not used)", accountID)
+	case len(candidates) > 1:
+		found := make([]string, 0, len(candidates))
+		for _, cfg := range candidates {
+			found = append(found, fmt.Sprintf("%d (%s)", cfg.ID, cfg.Name))
+		}
+		return nil, bindingErr(http.StatusBadRequest, "invalid_request",
+			"CSP account %d needs exactly one active OIDC IdP config with role_arn (found %d: %s); keep only one of them active", accountID, len(candidates), strings.Join(found, ", "))
 	}
 	api, err := s.awsPolicyClientFor(ctx, candidates[0])
 	if err != nil {

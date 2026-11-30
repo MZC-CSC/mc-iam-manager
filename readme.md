@@ -401,6 +401,7 @@ CSP policies (AWS IAM policies) are registered in IAM Manager and attached to CS
   - Editing the document of an inline policy that is already attached to more than one Role (old data)
 - Renaming: names that exist in AWS cannot be changed. `managed` (AWS managed policy ARN) and `custom` with an ARN → `400`; older `custom` rows without an ARN change only in the DB; `inline` → `409 conflict` while in use, allowed otherwise. Omitting `name` or sending the current name is not a rename.
 - Sync (`POST /api/csp-policies/sync`) imports policies of one CSP account. `policy_scope: "Local"` (default) imports only `mciam-*` customer managed policies as `custom`; `AWS` imports AWS managed policies as `managed`; `All` does both. Policies are matched by account + ARN.
+  - AWS is called with the management role of the account's only active OIDC IdP Config that has `role_arn`. If there is none or more than one, sync returns `400 invalid_request` (the message says what to fix). SAML and SECRET_KEY configs are not used.
 
 ### API Reference
 
