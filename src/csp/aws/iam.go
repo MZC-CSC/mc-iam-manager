@@ -94,7 +94,7 @@ func getSecurityToken(accessToken, roleArn string) (*AssumeRoleWithWebIdentityRe
 	params.Add("WebIdentityToken", accessToken)
 
 	params.Add("RoleArn", roleArn)
-	//params.Add("RoleArn", "arn:aws:iam::050864702683:role/test-oidc-readonlyrole") // 고정된 role ARN 사용
+	//params.Add("RoleArn", "arn:aws:iam::123456789012:role/test-oidc-readonlyrole") // 고정된 role ARN 사용
 	params.Add("RoleSessionName", "IAMManagerSession")
 	params.Add("DurationSeconds", "3600")
 
