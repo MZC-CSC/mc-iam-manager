@@ -6,6 +6,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +37,9 @@ type fakeKeycloak struct {
 	realmBody   string // realmStatus 와 함께 돌려줄 본문 (비면 {"error":"x"})
 	dropRealm   bool   // realm 조회 중 연결을 끊는다
 	slowRealm   time.Duration
+	roleStatus  int    // 0 이 아니면 platformAdmin 역할 조회가 이 상태로 실패한다
+	roleBody    string // roleStatus 와 함께 돌려줄 errorMessage
+	dropRole    bool   // platformAdmin 역할 조회 중 연결을 끊는다
 	writes      []string
 	tokens      int
 }
@@ -144,6 +149,16 @@ func (f *fakeKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut && path == "/users/u1/reset-password":
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && path == "/roles/platformAdmin":
+		if f.dropRole {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		if f.roleStatus != 0 {
+			reply(f.roleStatus, map[string]string{"errorMessage": f.roleBody})
+			return
+		}
 		if !f.role {
 			notFound()
 			return
@@ -171,10 +186,16 @@ func useFakeKeycloak(t *testing.T, f *fakeKeycloak) {
 	if f.clients == nil {
 		f.clients = map[string]bool{}
 	}
-	srv := httptest.NewServer(f)
+	useFakeKeycloakServer(t, httptest.NewServer(f), "")
+}
+
+// useFakeKeycloakServer srv 를 Keycloak 으로 쓴다. prefix 는 Keycloak 주소 뒤에 붙는 경로다
+func useFakeKeycloakServer(t *testing.T, srv *httptest.Server, prefix string) {
+	t.Helper()
+	host := srv.URL + prefix
 	prev := config.KC
 	t.Cleanup(func() { config.KC = prev; srv.Close() })
-	config.KC = &config.KeycloakConfig{Realm: installTestRealm, Host: srv.URL, Client: gocloak.NewClient(srv.URL),
+	config.KC = &config.KeycloakConfig{Realm: installTestRealm, Host: host, Client: gocloak.NewClient(host),
 		ClientName: "web", ClientSecret: "secret", OIDCClientName: "oidc", OIDCClientID: "oidc", OIDCClientSecret: "secret"}
 	for k, v := range map[string]string{
 		"MC_IAM_MANAGER_KEYCLOAK_ADMIN": "admin", "MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD": "pw",
@@ -350,4 +371,72 @@ func TestFirstInstall_RealmLookupTimeoutWritesNothing(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	assert.Empty(t, f.writes)
+}
+
+// platformAdmin 역할 조회가 HTTP 404 일 때만 "역할 없음"이다. 주소·포트·본문에 "404" 가 있어도 다른 오류는 500 이고, 아무것도 쓰지 않는다
+func TestInitialAdmin_RoleLookupFailureWritesNothing(t *testing.T) {
+	listen404 := func(t *testing.T) net.Listener {
+		for port := 40400; port < 40500; port++ {
+			if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+				return l
+			}
+		}
+		t.Skip("포트 번호에 404 가 든 빈 포트가 없다")
+		return nil
+	}
+	cases := []struct {
+		name   string
+		kc     func(*fakeKeycloak)
+		prefix string
+		port   bool
+	}{
+		{name: "401", kc: func(f *fakeKeycloak) { f.roleStatus = http.StatusUnauthorized }},
+		{name: "403", kc: func(f *fakeKeycloak) { f.roleStatus = http.StatusForbidden }},
+		{name: "500", kc: func(f *fakeKeycloak) { f.roleStatus = http.StatusInternalServerError }},
+		{name: "연결 끊김", kc: func(f *fakeKeycloak) { f.dropRole = true }},
+		{name: "500, 본문에 404", kc: func(f *fakeKeycloak) { f.roleStatus, f.roleBody = http.StatusInternalServerError, "upstream 404" }},
+		{name: "403, 본문에 404", kc: func(f *fakeKeycloak) { f.roleStatus, f.roleBody = http.StatusForbidden, "upstream 404" }},
+		{name: "연결 끊김, 주소에 404", kc: func(f *fakeKeycloak) { f.dropRole = true }, prefix: "/kc404"},
+		{name: "연결 끊김, 포트에 404", kc: func(f *fakeKeycloak) { f.dropRole = true }, port: true},
+	}
+	for _, tc := range cases {
+		for _, installed := range []bool{false, true} {
+			t.Run(tc.name+map[bool]string{false: "/설치 전", true: "/설치 후"}[installed], func(t *testing.T) {
+				f := &fakeKeycloak{}
+				useFakeKeycloak(t, f)
+				f.realm, f.user, f.role, f.assigned = true, installed, installed, installed
+				tc.kc(f)
+				srv := httptest.NewUnstartedServer(http.StripPrefix(tc.prefix, f))
+				if tc.port {
+					_ = srv.Listener.Close()
+					srv.Listener = listen404(t)
+				}
+				srv.Start()
+				useFakeKeycloakServer(t, srv, tc.prefix)
+
+				code, body := callInitialAdmin(t)
+				assert.Equal(t, http.StatusInternalServerError, code)
+				assert.Equal(t, "Failed to check existing platform admin", body.Message)
+				assert.Empty(t, f.writes)
+			})
+		}
+	}
+}
+
+// 실제 404 는 "역할 없음"이다: realm 은 있고 역할이 없으면 설치를 이어가 역할을 만들고 부여한다
+func TestFirstInstall_ExistingRealmWithoutRole(t *testing.T) {
+	f := &fakeKeycloak{realm: true, user: true}
+	useFakeKeycloak(t, f)
+	done, err := service.NewKeycloakService().HasPlatformAdminUser(context.Background(), "fake")
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Empty(t, f.writes)
+
+	blocked, resp, userID, err := install(t)
+	require.False(t, blocked, "%+v", resp)
+	require.NoError(t, err)
+	assert.Equal(t, "u1", userID)
+	assert.Equal(t, 1, f.count("POST /roles"))
+	assert.Equal(t, 0, f.count("POST /realm"))
+	assert.True(t, f.assigned)
 }

@@ -626,7 +626,7 @@ func (s *keycloakService) HasPlatformAdminUser(ctx context.Context, accessToken 
 		return false, nil
 	}
 	if _, err := config.KC.Client.GetRealmRole(ctx, accessToken, config.KC.Realm, platformAdminRealmRole); err != nil {
-		if strings.Contains(err.Error(), "404") {
+		if isKeycloakNotFound(err) {
 			return false, nil
 		}
 		return false, fmt.Errorf("failed to get realm role %s: %w", platformAdminRealmRole, err)
