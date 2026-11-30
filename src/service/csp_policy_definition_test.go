@@ -220,6 +220,74 @@ func TestUpdatePolicy_Rejections(t *testing.T) {
 	})
 }
 
+// IAM-BUG-059: AWS 에 실체가 있는 이름은 바꿀 수 없다. 같은 이름·이름 없음은 이름 변경이 아니다
+func TestUpdatePolicy_RenameRule(t *testing.T) {
+	const (
+		managedArn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+		customArn  = "arn:aws:iam::111111111111:policy/mciam-t045-old"
+	)
+	cases := []struct {
+		name       string
+		policyType model.PolicyType
+		arn        string
+		attached   bool   // 연결이 있는지 (상태는 status)
+		status     string // 연결의 aws_status
+		wantStatus int    // 이름 변경 결과 (200 이면 성공)
+		wantCode   string
+	}{
+		{"managed 연결 없음", model.PolicyTypeManaged, managedArn, false, "", http.StatusBadRequest, "invalid_request"},
+		{"managed 연결 중", model.PolicyTypeManaged, managedArn, true, model.PolicyAwsStatusApplied, http.StatusBadRequest, "invalid_request"},
+		{"managed 중국 파티션", model.PolicyTypeManaged, "arn:aws-cn:iam::aws:policy/ReadOnlyAccess", false, "", http.StatusBadRequest, "invalid_request"},
+		{"custom ARN 있음, 연결 없음", model.PolicyTypeCustom, customArn, false, "", http.StatusBadRequest, "invalid_request"},
+		{"custom ARN 있음, 연결 중", model.PolicyTypeCustom, customArn, true, model.PolicyAwsStatusApplied, http.StatusBadRequest, "invalid_request"},
+		{"custom ARN 없는 이전 행", model.PolicyTypeCustom, "", false, "", http.StatusOK, ""},
+		{"inline 연결 없음", model.PolicyTypeInline, "", false, "", http.StatusOK, ""},
+		{"inline 연결 중", model.PolicyTypeInline, "", true, model.PolicyAwsStatusApplied, http.StatusConflict, "conflict"},
+		{"inline detach_failed", model.PolicyTypeInline, "", true, model.PolicyAwsStatusDetachFailed, http.StatusConflict, "conflict"},
+		{"inline 연결 실패만 있음", model.PolicyTypeInline, "", true, model.PolicyAwsStatusFailed, http.StatusOK, ""},
+		// 확정된 규칙에 없는 이전 행: 기존 동작(DB 이름만 변경) 유지
+		{"managed ARN 없는 이전 행", model.PolicyTypeManaged, "", false, "", http.StatusOK, ""},
+		{"managed 고객 관리형 ARN 이전 행", model.PolicyTypeManaged, customArn, false, "", http.StatusOK, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBindingFixture(t)
+			var doc map[string]interface{}
+			if tc.policyType == model.PolicyTypeInline {
+				doc = s3Doc()
+			}
+			p := f.policy(t, "mciam-t045-old", tc.policyType, tc.arn, doc)
+			if tc.attached {
+				require.NoError(t, f.db.Create(&model.CspRolePolicyMapping{CspRoleID: f.role.ID, CspPolicyID: p.ID, AwsStatus: tc.status}).Error)
+			}
+
+			// 이름 없음, 같은 이름, 앞뒤 공백만 다른 이름은 모두 허용하고 다른 필드는 바뀐다
+			for i, same := range []string{"", "mciam-t045-old", "  mciam-t045-old  "} {
+				desc := []string{"no name", "same name", "same name with spaces"}[i]
+				_, err := f.svc.UpdateCspPolicy(p.ID, &model.UpdateCspPolicyRequest{Name: same, Description: desc})
+				require.NoError(t, err, desc)
+				got := f.reload(t, p.ID)
+				assert.Equal(t, "mciam-t045-old", got.Name, desc)
+				assert.Equal(t, desc, got.Description)
+			}
+
+			_, err := f.svc.UpdateCspPolicy(p.ID, &model.UpdateCspPolicyRequest{Name: "mciam-t045-new", Description: "renamed"})
+			got := f.reload(t, p.ID)
+			if tc.wantStatus == http.StatusOK {
+				require.NoError(t, err)
+				assert.Equal(t, "mciam-t045-new", got.Name)
+				assert.Equal(t, "renamed", got.Description)
+			} else {
+				requireBindingError(t, err, tc.wantStatus, tc.wantCode)
+				assert.Equal(t, "mciam-t045-old", got.Name)
+				assert.Equal(t, "same name with spaces", got.Description, "거절하면 다른 필드도 바꾸지 않는다")
+			}
+			assert.Equal(t, tc.arn, got.PolicyArn)
+			assert.Empty(t, f.api.calls, "이름 변경은 AWS 를 호출하지 않는다")
+		})
+	}
+}
+
 // inline 문서 수정: DB 갱신 후 연결된 Role 1개에 저장, 실패는 매핑 상태로
 func TestUpdateInlinePolicy(t *testing.T) {
 	t.Run("연결된 Role 에 새 문서 저장", func(t *testing.T) {

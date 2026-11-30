@@ -396,11 +396,11 @@ CSP 정책(AWS IAM 정책)은 IAM Manager 에 등록하고 CSP 역할에 연결�
   - `Allow` statement 의 `Action` 이 `*` 또는 `iam:*` 이거나 `NotAction` 을 쓰는 문서: 생성·수정(`inline`, `custom`)과 `inline` 연결 때 거부한다.
 - 사용 중인 정책 변경(`409 conflict`)
   - 사용 중은 AWS 에 연결된 상태(`aws_status` 가 `applied`, `detach_failed` 또는 빈 값)를 뜻한다. AWS 반영에 실패한 연결(`failed`)은 변경을 막지 않는다. ARN 이나 이름을 고친 뒤 연결을 다시 요청한다.
-  - 사용 중에 이름·ARN 변경. 먼저 해제한 뒤 바꾼다.
+  - 사용 중에 `inline` 이름이나 정책 ARN 변경. 먼저 해제한다. (`managed`·`custom` 이름은 아래 이름 변경 규칙을 따른다.)
   - 역할에 연결된 상태(`aws_status` 와 관계없이, `failed` 포함) 또는 IAM 밖 AWS 연결이 남은 상태에서 삭제. `custom` 정책은 IAM 매핑이 없고 AWS `AttachmentCount` 가 0 일 때만 삭제된다.
   - 이미 있는 이름으로 생성
   - 이미 여러 역할에 연결된 inline 정책(기존 데이터)의 문서 수정
-- 이름 변경: `custom` 은 `400`(AWS 정책은 이름을 바꿀 수 없다. ARN 이 없는 이전 `custom` 행은 DB 이름만 바뀐다), `inline` 은 사용 중이면 `409 conflict`, `managed` 는 된다(IAM 라벨만 바뀐다).
+- 이름 변경: AWS 에 실제로 있는 이름은 바꿀 수 없다. `managed`(AWS 관리형 ARN)와 ARN 이 있는 `custom` 은 `400` 이다. ARN 이 없는 이전 `custom` 행은 DB 이름만 바뀐다. `inline` 은 사용 중이면 `409 conflict`, 아니면 바꿀 수 있다. `name` 을 보내지 않거나 지금과 같은 이름을 보내면 이름 변경으로 보지 않는다.
 - Sync(`POST /api/csp-policies/sync`)는 CSP 계정 1개의 정책을 가져온다. `policy_scope: "Local"`(기본값)은 `mciam-*` 고객 관리형 정책만 `custom` 으로, `AWS` 는 AWS 관리형 정책을 `managed` 로, `All` 은 둘 다 가져온다. 계정 + ARN 으로 기존 행과 맞춘다.
 
 ### API 목록
@@ -428,10 +428,10 @@ CSP 정책(AWS IAM 정책)은 IAM Manager 에 등록하고 CSP 역할에 연결�
 
 | HTTP | `errorCode` | 경우 |
 |---|---|---|
-| 400 | `invalid_request` | 필수값 누락·형식 오류, inline 정책의 두 번째 역할 연결, `managed` 문서 수정, `custom` 이름 변경 |
+| 400 | `invalid_request` | 필수값 누락·형식 오류, inline 정책의 두 번째 역할 연결, `managed` 문서 수정, `managed`·`custom` 이름 변경 |
 | 403 | `forbidden_policy` | `mciam-*` 밖의 역할(연결·해제), `mciam-*` 밖 `custom` 정책의 문서 수정, 거부 정책, `Action: *`·`iam:*`·`NotAction` 문서 |
 | 404 | `not_found` | 역할·정책이 없음, 또는 해제 시 역할에 연결돼 있지 않음, 또는 문서 조회 시 AWS 에 정책이 없음 |
-| 409 | `conflict` | 사용 중 이름·ARN 변경, 역할에 연결된 상태에서 삭제, IAM 밖 AWS 연결이 남은 상태에서 삭제, 같은 이름, 여러 역할에 연결된 inline 문서 수정 |
+| 409 | `conflict` | 사용 중 `inline` 이름·정책 ARN 변경, 역할에 연결된 상태에서 삭제, IAM 밖 AWS 연결이 남은 상태에서 삭제, 같은 이름, 여러 역할에 연결된 inline 문서 수정 |
 | 409 | `protected` | 대상이 관리용 Role |
 | 500 | `db_error` | DB 갱신 실패(AWS 변경은 되돌림) |
 | 502 | `csp_error` | `custom` 정책 생성·수정·삭제, AWS 문서 조회, sync 정책 목록 조회 중 AWS 호출 실패(DB 는 바꾸지 않음) |
