@@ -59,6 +59,10 @@ func TestCreateCspRole_InvalidNameTouchesNothing(t *testing.T) {
 		{"빈 값", "aws", ""},
 		{"공백", "aws", "  "},
 		{"탭·줄바꿈", "aws", "\t\n"},
+		{"접두사만", "aws", "mciam-"},
+		{"앞뒤 공백이 있는 접두사만", "aws", " \tmciam- \n"},
+		{"다른 CSP: 접두사만", "gcp", "mciam-"},
+		{"cspType 없음: 접두사만", "", " mciam- "},
 		{"접두사를 붙여 65자", "aws", over},
 		{"접두사가 있는 65자", "aws", "mciam-" + over},
 		{"중간 공백", "aws", "a b"},
@@ -89,7 +93,7 @@ func TestCreateCspRole_ValidAwsNames(t *testing.T) {
 		{"접두사를 붙여 64자", max, "mciam-" + max},
 		{"접두사가 있는 64자", "mciam-" + max, "mciam-" + max},
 		{"허용 문자", "A9+=,.@_-", "mciam-A9+=,.@_-"},
-		{"접두사만 (cspRoles 경로와 같이 허용)", "mciam-", "mciam-"},
+		{"접두사 뒤에 한 글자", "mciam-a", "mciam-a"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,7 +133,7 @@ func TestCreateCspRole_AwsRuleOnlyForAws(t *testing.T) {
 
 // 단건 생성과 cspRoles 경로(ResolveTargetCspRole)의 이름 판정이 같다
 func TestCreateCspRole_SameNameRuleAsCspRoles(t *testing.T) {
-	names := []string{"", "  ", "mciam-", "t062", " t062 ", "mciam-t062", "a b", "a/b", "역할", "a+=,.@_-",
+	names := []string{"", "  ", "mciam-", " mciam- ", "mciam-a", "t062", " t062 ", "mciam-t062", "a b", "a/b", "역할", "a+=,.@_-",
 		strings.Repeat("a", 58), strings.Repeat("a", 59)}
 	for i, name := range names {
 		t.Run(fmt.Sprintf("%d", i), func(t *testing.T) {
@@ -154,6 +158,8 @@ func TestCreateCspRoles_InvalidNameTouchesNothing(t *testing.T) {
 	ok := model.CreateCspRoleRequest{CspRoleName: "ok", CspType: "aws"}
 	bads := map[string]model.CreateCspRoleRequest{
 		"빈 값":        {CspRoleName: "", CspType: "aws"},
+		"접두사만":       {CspRoleName: "mciam-", CspType: "aws"},
+		"공백과 접두사만":   {CspRoleName: " mciam- ", CspType: "gcp"},
 		"금지 문자":      {CspRoleName: "a/b", CspType: "aws"},
 		"다른 CSP 빈 값": {CspRoleName: " ", CspType: "gcp"},
 	}

@@ -34,6 +34,9 @@ func TestCreateCspRoleAPI_InvalidNameReturns400(t *testing.T) {
 	cases := []struct{ name, path, body, msg string }{
 		{"단건: 이름 없음", "/api/roles/csp", `{"cspType":"aws"}`, "cspRoleName is required"},
 		{"단건: 공백", "/api/roles/csp", `{"cspType":"aws","cspRoleName":"  "}`, "cspRoleName is required"},
+		{"단건: 접두사만", "/api/roles/csp", `{"cspType":"aws","cspRoleName":" mciam- "}`, "name after"},
+		{"단건: 다른 CSP 의 접두사만", "/api/roles/csp", `{"cspType":"gcp","cspRoleName":"mciam-"}`, "name after"},
+		{"batch: 뒤 항목이 접두사만", "/api/roles/csp/batch", `{"cspRoles":[{"cspType":"gcp","cspRoleName":"t062-ok"},{"cspType":"gcp","cspRoleName":"mciam-"}]}`, "cspRoles[1]: "},
 		{"단건: 접두사를 붙여 65자", "/api/roles/csp", `{"cspType":"aws","cspRoleName":"` + long + `"}`, "invalid AWS role name"},
 		{"단건: 금지 문자", "/api/roles/csp", `{"cspType":"aws","cspRoleName":"a/b"}`, "invalid AWS role name"},
 		{"단건: 다른 CSP 의 빈 이름", "/api/roles/csp", `{"cspType":"gcp","cspRoleName":""}`, "cspRoleName is required"},

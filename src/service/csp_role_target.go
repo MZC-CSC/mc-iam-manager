@@ -71,11 +71,14 @@ var awsRolePollInterval = time.Second
 var awsRoleNamePattern = regexp.MustCompile(`^[\w+=,.@-]{1,64}$`)
 
 // NormalizeTargetCspRoleName 요청 cspRoleName 을 대상 CSP Role 이름으로 정규화한다.
-// 비어 있으면 요청 오류(자동 명명하지 않음, IAM-BUG-043). mciam- 접두사가 없으면 붙인다.
+// 비어 있거나 mciam- 접두사뿐이면 요청 오류(자동 명명하지 않음, IAM-BUG-043·062). mciam- 접두사가 없으면 붙인다.
 func NormalizeTargetCspRoleName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", cspRoleRequestErrorf("cspRoleName is required")
+	}
+	if name == constants.CspRoleNamePrefix {
+		return "", cspRoleRequestErrorf("cspRoleName needs a name after the %q prefix", name)
 	}
 	if !strings.HasPrefix(name, constants.CspRoleNamePrefix) {
 		name = constants.CspRoleNamePrefix + name
