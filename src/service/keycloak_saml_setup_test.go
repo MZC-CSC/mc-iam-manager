@@ -541,6 +541,31 @@ func TestKeycloakSamlSetup_RecreatedRoleAndOldPair(t *testing.T) {
 	assert.Len(t, pairRows(t, db), 2)
 }
 
+// 등록한 쌍이 남아 있을 수 있을 때만, 자동으로 지우지 않으니 확인하라고 알린다
+func TestKeycloakSamlSetup_WarnsAboutRemainingPair(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("전에 등록=%t", registered), func(t *testing.T) {
+			k := newStatefulKeycloak(t)
+			s, db, cfg := newSamlSetupService(t)
+			first := &model.SetupKeycloakSamlRequest{}
+			if registered {
+				first.CspIdpConfigID = &cfg.ID
+			}
+			_, err := s.Setup(context.Background(), first)
+			require.NoError(t, err)
+			k.clients[k.uuid(SamlExchangeClientManagement)]["fullScopeAllowed"] = true
+			before := k.snapshot()
+
+			res, err := s.Setup(context.Background(), &model.SetupKeycloakSamlRequest{CspIdpConfigID: &cfg.ID})
+			require.NoError(t, err)
+			assert.Equal(t, model.SamlPairFailed, res.ManagementPair.Status)
+			assert.Equal(t, before, k.snapshot(), "남아 있는 쌍을 지우지 않는다")
+			assert.Equal(t, registered, strings.Contains(strings.Join(res.Warnings, "\n"), "may still exist in Keycloak"), "%v", res.Warnings)
+			require.Len(t, pairRows(t, db), 1)
+		})
+	}
+}
+
 func TestKeycloakSamlSetup_RequestErrorsDoNotCallKeycloak(t *testing.T) {
 	k := newStatefulKeycloak(t)
 	s, db, cfg := newSamlSetupService(t)

@@ -519,6 +519,11 @@ func (s *KeycloakSamlSetupService) registerManagementPair(ctx context.Context, a
 		res.Result = model.SamlSetupNeedsAttention
 		addSetupWarning(res, "the management pair of IdP config %d could not be confirmed: %s", cfg.ID, row.LastError)
 	}
+	// 이미 등록된 쌍은 자동으로 지우지 않으므로, 남아 있을 수 있으면 관리자가 확인하게 한다
+	if row.Status == model.SamlPairFailed && row.KeycloakRoleID != "" {
+		addSetupWarning(res, "a role pair registered earlier may still exist in Keycloak and is not removed automatically (record %d, SAML client %s, exchange client %s); check its role and assignment, and remove them manually if they are not needed",
+			row.ID, row.SamlClientID, row.ExchangeClientID)
+	}
 	res.ManagementPair = &model.KeycloakSamlSetupPair{Pair: row.Pair, Status: row.Status, LastError: row.LastError,
 		RoleCreatedByIam: row.RoleCreatedByIam, AssignedByIam: row.AssignedByIam}
 	if err := s.pairRepo.Save(row); err != nil {
