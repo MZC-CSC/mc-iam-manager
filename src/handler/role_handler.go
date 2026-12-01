@@ -1883,23 +1883,32 @@ func (h *RoleHandler) RemovePlatformRole(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "해당 역할을 찾을 수 없습니다"})
 	}
 
-	// DB에서 역할 제거
-	if err := h.roleService.RemovePlatformRole(userID, roleID); err != nil {
+	// kc_id 가 없으면 Keycloak 에서 회수됐는지 확인할 수 없으므로, 아무것도 바꾸기 전에 거절한다
+	if strings.TrimSpace(user.KcId) == "" {
+		log.Printf("[ERROR] RemovePlatformRole: user %d has no kc_id, nothing was changed", userID)
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "사용자의 kc_id 가 비어 있어 Keycloak 역할이 회수됐는지 확인할 수 없습니다. 아무것도 바꾸지 않았습니다. 사용자와 Keycloak 계정의 연결(kc_id)을 확인한 뒤 다시 시도하세요"})
+	}
+
+	// DB에서 역할 제거 (실패하면 Keycloak 을 바꾸지 않는다). 되돌릴 수 있게 지운 행을 받아 둔다
+	removed, err := h.roleService.TakePlatformRole(userID, roleID)
+	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("플랫폼 역할 제거 실패: %v", err)})
 	}
 
-	// Keycloak에서 역할 제거 (KC 유저가 없는 경우 404는 무시 — DB는 이미 정리됨)
-	if err := h.keycloakService.RemoveRealmRoleFromUser(c.Request().Context(), user.KcId, role.Name); err != nil {
-		if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "User not found") {
-			log.Printf("[WARN] RemovePlatformRole: KC user not found (%s), skipping KC removal", user.KcId)
-		} else {
-			log.Printf("Failed to remove realm role from user: %v", err)
-			// DB 롤백을 위해 역할 재할당
-			if rollbackErr := h.roleService.AssignPlatformRole(userID, roleID); rollbackErr != nil {
-				log.Printf("Failed to rollback platform role removal: %v", rollbackErr)
+	// Keycloak에서 역할 제거. DB 배정이 없었어도 Keycloak 에는 남아 있을 수 있으므로 시도한다.
+	// 사용자가 없는 것을 확인했을 때만 건너뛴다 (오류 문자열로 판단하지 않는다)
+	if err := h.keycloakService.RemoveRealmRoleFromUser(c.Request().Context(), user.KcId, role.Name); errors.Is(err, service.ErrKeycloakUserNotFound) {
+		log.Printf("[WARN] RemovePlatformRole: KC user not found (%s), skipping KC removal", user.KcId)
+	} else if err != nil {
+		log.Printf("Failed to remove realm role from user: %v", err)
+		// 원래 있던 배정만 되돌린다 (없던 배정을 만들지 않는다)
+		if removed != nil {
+			if rollbackErr := h.roleService.RestorePlatformRole(removed); rollbackErr != nil {
+				log.Printf("[ERROR] RemovePlatformRole: rollback failed (user %d, role %d): the role was removed from the DB but may remain in Keycloak: %v", userID, roleID, rollbackErr)
+				return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Keycloak 역할 제거에 실패했고 DB 배정도 되돌리지 못했습니다. DB 에서는 제거됐지만 Keycloak 에는 역할이 남아 있을 수 있으니 확인하세요"})
 			}
-			return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("키클로크 역할 제거 실패: %v", err)})
 		}
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("키클로크 역할 제거 실패: %v", err)})
 	}
 
 	return c.JSON(http.StatusOK, map[string]string{"message": "플랫폼 역할이 성공적으로 제거되었습니다"})

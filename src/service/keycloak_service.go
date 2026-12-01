@@ -1923,12 +1923,46 @@ func (s *keycloakService) RemoveRealmRoleFromUser(ctx context.Context, kcUserId,
 
 	// Remove the role from the user
 	err = config.KC.Client.DeleteRealmRoleFromUser(ctx, token.AccessToken, config.KC.Realm, kcUserId, []gocloak.Role{*target})
+	if isKeycloakNotFound(err) {
+		return s.explainRoleRemovalNotFound(ctx, token.AccessToken, kcUserId, roleName, err)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to remove realm role %s from user %s: %w", roleName, kcUserId, err)
 	}
 
 	log.Printf("Successfully removed realm role %s from user %s", roleName, kcUserId)
 	return nil
+}
+
+// ErrKeycloakUserNotFound 사용자를 조회해 상태 코드 404 로 없는 것을 확인했을 때만 쓴다
+var ErrKeycloakUserNotFound = errors.New("user not found in keycloak")
+
+// explainRoleRemovalNotFound 역할 매핑 삭제의 404 가 사용자가 없어서인지, 역할이 없어서인지 다시 조회해 확인한다.
+// 사용자가 없으면 ErrKeycloakUserNotFound, 사용자는 있고 역할이 없으면 nil(회수할 것이 없음)이다.
+// 확인할 수 없으면 회수된 것으로 보지 않는다.
+func (s *keycloakService) explainRoleRemovalNotFound(ctx context.Context, accessToken, kcUserId, roleName string, removeErr error) error {
+	user, err := config.KC.Client.GetUserByID(ctx, accessToken, config.KC.Realm, kcUserId)
+	if isKeycloakNotFound(err) {
+		return fmt.Errorf("failed to remove realm role %s: %w", roleName, ErrKeycloakUserNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to remove realm role %s (HTTP 404), and the user could not be checked: %w", roleName, err)
+	}
+	if user == nil || user.ID == nil || *user.ID != kcUserId {
+		return fmt.Errorf("failed to remove realm role %s (HTTP 404): the user lookup returned a different or empty user", roleName)
+	}
+	roles, err := config.KC.Client.GetRealmRoles(ctx, accessToken, config.KC.Realm, gocloak.GetRoleParams{Search: &roleName})
+	if err != nil {
+		return fmt.Errorf("failed to remove realm role %s (HTTP 404), and the role could not be checked: %w", roleName, err)
+	}
+	if roles == nil { // JSON null 등 목록이 아닌 응답은 "없음"이 아니다
+		return fmt.Errorf("failed to remove realm role %s (HTTP 404): the role lookup did not return a list", roleName)
+	}
+	if pickExactRealmRole(roles, roleName) == nil {
+		log.Printf("Realm role %s no longer exists, nothing to remove", roleName)
+		return nil
+	}
+	return fmt.Errorf("failed to remove realm role %s although the user and the role exist: %w", roleName, removeErr)
 }
 
 // CreateRealmRoleAndWait creates a realm role and waits for it to be available
