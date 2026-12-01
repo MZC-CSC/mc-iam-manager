@@ -365,6 +365,9 @@ func (s *CspRoleService) ResolveTargetCspRole(req *model.CreateCspRoleRequest) (
 	case existing != nil && existing.Status != "failed":
 		role = existing
 	case req.CspType == "aws":
+		if err := s.guardMappedAuthMethod(existing, idpConfig); err != nil {
+			return nil, "", err
+		}
 		api, err := s.awsRoleClientFor(idpConfig)
 		if err != nil {
 			return nil, "", err

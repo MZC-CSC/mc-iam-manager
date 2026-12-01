@@ -80,6 +80,13 @@ func (s *CspRoleService) CreateCspRole(req *model.CreateCspRoleRequest) (*model.
 		return nil, err
 	}
 
+	// 매핑된 aws Role 을 다시 등록하면서 다른 인증 방식의 Config 로 바꾸지 않는다 (AWS·DB 에 쓰기 전)
+	if req.CspType == "aws" {
+		if err := s.guardMappedAuthMethod(existing, idpConfig); err != nil {
+			return nil, err
+		}
+	}
+
 	// 4. CSP별 역할 생성 디스패치
 	var cspRole *model.CspRole
 	switch req.CspType {
@@ -351,6 +358,9 @@ func (s *CspRoleService) UpdateCspRole(id uint, req *model.CreateCspRoleRequest)
 			return cspRoleRequestErrorf("cspIdpConfigId %d does not match CSP role %s (config: active=%t cspType=%s, role cspType=%s)",
 				cfg.ID, existingRole.Name, cfg.IsActive, cspType, existingRole.CspType)
 		}
+		if err := s.guardMappedAuthMethod(existingRole, cfg); err != nil {
+			return err
+		}
 		existingRole.CspIdpConfigID = req.CspIdpConfigID
 		accountID := cfg.CspAccountID
 		existingRole.CspAccountID = &accountID
@@ -374,6 +384,9 @@ func (s *CspRoleService) CreateCspRoles(req *model.CreateCspRolesRequest) ([]*mo
 		if err := normalizeCreateCspRoleName(&req.CspRoles[i]); err != nil {
 			return nil, fmt.Errorf("cspRoles[%d]: %w", i, err)
 		}
+	}
+	if err := s.precheckBatchAuthMethods(req.CspRoles); err != nil {
+		return nil, err
 	}
 	var createdRoles []*model.CspRole
 	for _, cspRoleReq := range req.CspRoles {
