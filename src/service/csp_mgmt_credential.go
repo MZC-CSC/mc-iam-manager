@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/m-cmp/mc-iam-manager/model"
-	"github.com/m-cmp/mc-iam-manager/repository"
 )
 
 // 관리용 자격증명 (IAM-TECH-045 M2)
@@ -86,40 +84,4 @@ func managementIamClient(ctx context.Context, idpConfigService *CspIdpConfigServ
 		return nil, err
 	}
 	return iam.NewFromConfig(awsCfg), nil
-}
-
-// usableManagementConfig 관리용 Role 을 assume 할 수 있는 Config 인가 (활성 aws OIDC, role_arn 있음)
-func usableManagementConfig(cfg *model.CspIdpConfig) bool {
-	return cfg != nil && cfg.IsActive && cfg.AuthMethod == model.AuthMethodOIDC && cfg.CspAccount != nil &&
-		cfg.CspAccount.CspType == "aws" && cfg.Config != nil && cfg.Config["role_arn"] != ""
-}
-
-// managementConfigFor 대상 Role 의 소속 Config(SAML 일 수 있다)로 관리용 자격증명을 발급할 Config 를 정한다.
-// 소속 Config 가 쓸 수 있으면 그것, 아니면 같은 CSP 계정의 활성 aws OIDC Config 가 1개일 때 그것 (IAM-BUG-057 의 대체 규칙과 같다).
-func managementConfigFor(idpConfigRepo *repository.CspIdpConfigRepository, cfg *model.CspIdpConfig) (*model.CspIdpConfig, error) {
-	if usableManagementConfig(cfg) {
-		return cfg, nil
-	}
-	if cfg == nil {
-		return nil, fmt.Errorf("IdP config is required to call AWS")
-	}
-	configs, err := idpConfigRepo.GetActiveByAccountID(cfg.CspAccountID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list IdP configs: %w", err)
-	}
-	var candidates []*model.CspIdpConfig
-	for _, c := range configs {
-		if c.CspAccount == nil && cfg.CspAccount != nil {
-			c.CspAccount = cfg.CspAccount
-		}
-		if usableManagementConfig(c) {
-			candidates = append(candidates, c)
-		}
-	}
-	if len(candidates) != 1 {
-		return nil, fmt.Errorf("IdP config %d (%s) cannot assume the management role and %d active aws OIDC IdP configs were found for CSP account %d",
-			cfg.ID, cfg.Name, len(candidates), cfg.CspAccountID)
-	}
-	log.Printf("[WARN] IdP config %d (%s) cannot assume the management role, using active aws OIDC IdP config %d of the same account", cfg.ID, cfg.Name, candidates[0].ID)
-	return candidates[0], nil
 }

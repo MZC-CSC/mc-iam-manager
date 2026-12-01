@@ -328,13 +328,6 @@ func TestSamlConnectionTestUses900Seconds(t *testing.T) {
 	assert.Equal(t, int32(900), duration)
 }
 
-// 2단계 전까지 관리 기능의 Config 선택은 바뀌지 않는다
-func TestUsableManagementConfigStillOidcOnly(t *testing.T) {
-	cfg := &model.CspIdpConfig{IsActive: true, AuthMethod: model.AuthMethodSAML, CspAccount: &model.CspAccount{CspType: "aws"},
-		Config: samlConfigValues(configKeyManagementSamlClient, "m")}
-	assert.False(t, usableManagementConfig(cfg))
-}
-
 func TestMgmtCredentialKeyDistinguishesSaml(t *testing.T) {
 	mk := func(method model.AuthMethodType, kv ...string) string {
 		return mgmtCredentialKey(&model.CspIdpConfig{ID: 1, AuthMethod: method, Config: samlConfigValues(kv...)})

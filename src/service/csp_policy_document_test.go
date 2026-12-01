@@ -1,6 +1,6 @@
 package service
 
-// IAM-BUG-066: AWS 정책 문서 조회도 계정의 활성 OIDC Config 1개로 호출하고 관리용 자격증명 캐시를 재사용한다.
+// IAM-BUG-066: 관련 Role 이 없으면 AWS 정책 문서 조회도 계정 단위로 자동 선택한 Config 로 호출하고 관리용 자격증명 캐시를 재사용한다.
 // AWS 에서 읽은 문서도 DB 문서와 같은 형식으로 돌려준다
 
 import (
@@ -44,10 +44,10 @@ func TestGetPolicyDocument_ConfigSelection(t *testing.T) {
 		{"SAML 이 먼저 + OIDC 1개 → OIDC", []syncCfg{saml, oidc("oidc")}, "oidc", ""},
 		{"SECRET_KEY 가 먼저 + OIDC 1개 → OIDC", []syncCfg{key, oidc("oidc")}, "oidc", ""},
 		{"비활성·다른 계정의 OIDC 는 제외", []syncCfg{inactive, other, oidc("oidc")}, "oidc", ""},
-		{"Config 없음 → 400", nil, "", "found 0"},
-		{"SAML 만 있음 → 400", []syncCfg{saml}, "", "found 0"},
-		{"SECRET_KEY 만 있음 → 400", []syncCfg{key}, "", "found 0"},
-		{"OIDC 2개 → 400", []syncCfg{oidc("oidc-a"), oidc("oidc-b")}, "", "found 2"},
+		{"Config 없음 → 400", nil, "", "0 active aws OIDC"},
+		{"SAML 만 있음 → 400", []syncCfg{saml}, "", "0 active aws OIDC"},
+		{"SECRET_KEY 만 있음 → 400", []syncCfg{key}, "", "0 active aws OIDC"},
+		{"OIDC 2개 → 400", []syncCfg{oidc("oidc-a"), oidc("oidc-b")}, "", "2 active aws OIDC"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

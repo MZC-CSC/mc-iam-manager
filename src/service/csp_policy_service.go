@@ -95,7 +95,7 @@ func (s *CspPolicyService) SyncPoliciesFromCloud(ctx context.Context, req *model
 
 // syncAwsPolicies AWS에서 정책 동기화
 func (s *CspPolicyService) syncAwsPolicies(ctx context.Context, account *model.CspAccount, scope string) ([]*model.CspPolicy, error) {
-	// 계정의 관리용 자격증명: 다른 정책 API 와 같은 규칙(활성 OIDC Config 1개)과 Config 별 캐시를 쓴다 (IAM-BUG-061)
+	// 계정의 관리용 자격증명: custom 정책 생성·삭제와 같은 계정 단위 자동 선택과 Config 별 캐시를 쓴다 (IAM-BUG-061)
 	iamClient, err := s.accountPolicyClient(ctx, account.ID)
 	if err != nil {
 		return nil, err
@@ -205,7 +205,7 @@ func (s *CspPolicyService) GetPolicyDocument(ctx context.Context, policyID uint)
 		}
 
 		if account.CspType == "aws" {
-			return s.getAwsPolicyDocument(ctx, account, policy.PolicyArn)
+			return s.getAwsPolicyDocument(ctx, policy)
 		}
 	}
 
@@ -213,9 +213,10 @@ func (s *CspPolicyService) GetPolicyDocument(ctx context.Context, policyID uint)
 }
 
 // getAwsPolicyDocument AWS에서 정책 문서 조회
-func (s *CspPolicyService) getAwsPolicyDocument(ctx context.Context, account *model.CspAccount, policyArn string) (map[string]interface{}, error) {
-	// 계정의 관리용 자격증명: sync 와 같은 규칙(활성 OIDC Config 1개)과 Config 별 캐시를 쓴다 (IAM-BUG-066)
-	iamClient, err := s.accountPolicyClient(ctx, account.ID)
+func (s *CspPolicyService) getAwsPolicyDocument(ctx context.Context, policy *model.CspPolicy) (map[string]interface{}, error) {
+	// 정책이 연결된 Role 의 소속 Config 로 정하고, 정할 수 없으면 계정 단위로 자동 선택한다
+	policyArn := policy.PolicyArn
+	iamClient, err := s.policyManagementClient(ctx, policy, false)
 	if err != nil {
 		return nil, err
 	}
