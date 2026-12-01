@@ -27,6 +27,7 @@ type readinessRoleRepo interface {
 
 type readinessMappingRepo interface {
 	CountMappingsByCspRoleIDs(cspRoleIDs []uint) (map[uint]int, error)
+	AuthMethodsByCspRoleIDs(cspRoleIDs []uint) (map[uint][]string, error)
 }
 
 type readinessTokenSource interface {
@@ -236,7 +237,12 @@ func (s *CspAccountReadinessService) GetReadiness(ctx context.Context, accountID
 		}
 	}
 
-	// ④ Provider 신뢰 — IdP Config 연결 테스트 (AWS OIDC: 관리용 Role assume, AWS SECRET_KEY: GetCallerIdentity)
+	// SAML 은 사용자 발급에만 쓸 수도 있으므로, 관리용 값이 빠져도 판정 상태는 바꾸지 않고 알려주기만 한다
+	if note := samlManagementKeyNote(configs, account); note != "" {
+		stage3.Detail += " | " + note
+	}
+
+	// ④ Provider 신뢰 — IdP Config 연결 테스트. 조회할 때마다 실제 호출이 늘지 않게 SAML 은 자동으로 테스트하지 않는다 (AWS OIDC: 관리용 Role assume, AWS SECRET_KEY: GetCallerIdentity)
 	resp.Stages = append(resp.Stages, stage1, stage2, stage3, s.checkProviderTrust(ctx, account, validConfigs, kcOK, opts))
 
 	// ⑤ CSP Role
@@ -253,12 +259,21 @@ func (s *CspAccountReadinessService) GetReadiness(ctx context.Context, accountID
 		return nil, fmt.Errorf("failed to count CSP role mappings: %w", err)
 	}
 
+	mappedMethods, err := s.mappingRepo.AuthMethodsByCspRoleIDs(roleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the authMethod of CSP role mappings: %w", err)
+	}
+
+	mismatched := 0
 	idents := make(map[uint]roleIdentifiers, len(roles))
 	readyCount, mappedReadyCount := 0, 0
 	for _, role := range roles {
 		idents[role.ID] = roleIdentifiers{iam: role.IamIdentifier, idp: role.IdpIdentifier, role: role}
 		rr := evaluateCspRole(role, account)
 		rr.MappingCount = counts[role.ID]
+		if rr.MappingWarning = mappingMismatchWarning(role, mappedMethods[role.ID]); rr.MappingWarning != "" {
+			mismatched++
+		}
 		switch {
 		case rr.Status != model.ReadinessOK:
 			rr.MappingStatus = model.ReadinessSkipped
@@ -305,8 +320,45 @@ func (s *CspAccountReadinessService) GetReadiness(ctx context.Context, accountID
 		stage6.Detail = fmt.Sprintf("매핑된 CSP Role %d / %d건", mappedReadyCount, readyCount)
 	}
 
+	if mismatched > 0 {
+		stage6.Detail += fmt.Sprintf(" | 매핑과 소속 IdP Config 의 인증 방식이 다른 CSP Role %d건 (cspRoles[].mappingWarning 참고)", mismatched)
+	}
+
 	resp.Stages = append(resp.Stages, stage5, stage6, s.checkIssue(ctx, account, resp, idents, kcOK, opts))
 	return resp, nil
+}
+
+// samlManagementKeyNote 활성 aws SAML Config 중 관리용 값이 빠진 것. 값은 넣지 않고 키 이름만 알려준다
+func samlManagementKeyNote(configs []*model.CspIdpConfig, account *model.CspAccount) string {
+	if account.CspType != "aws" {
+		return ""
+	}
+	var notes []string
+	for _, cfg := range configs {
+		if !cfg.IsActive || cfg.AuthMethod != model.AuthMethodSAML {
+			continue
+		}
+		if missing := missingManagementSamlKeys(cfg); len(missing) > 0 {
+			notes = append(notes, fmt.Sprintf("%s(id=%d): %s", cfg.Name, cfg.ID, strings.Join(missing, ",")))
+		}
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return "관리용 값이 빠진 SAML (관리 기능은 같은 계정의 OIDC 1개로 대신하고, 없거나 2개 이상이면 할 수 없음): " + strings.Join(notes, "; ")
+}
+
+// mappingMismatchWarning 매핑의 인증 방식과 소속 Config 의 인증 방식이 다르면 안내한다 (고치지 않는다)
+func mappingMismatchWarning(role *model.CspRole, mapped []string) string {
+	if role.CspIdpConfig == nil {
+		return ""
+	}
+	other := otherAuthMethods(mapped, role.CspIdpConfig.AuthMethod)
+	if len(other) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("매핑의 인증 방식(%s)이 소속 IdP Config(id=%d, %s)와 다름 — 매핑을 해제하고 맞는 방식으로 다시 매핑하거나, cspIdpConfigId 를 매핑과 같은 방식의 Config 로 변경",
+		strings.Join(other, ", "), role.CspIdpConfig.ID, role.CspIdpConfig.AuthMethod)
 }
 
 // checkProviderTrust ④ 판정

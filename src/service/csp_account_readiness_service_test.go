@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +38,14 @@ func (f *fakeRdRoleRepo) FindForAccountReadiness(cspType string, accountID uint)
 	return f.roles, nil
 }
 
-type fakeRdMappingRepo struct{ counts map[uint]int }
+type fakeRdMappingRepo struct {
+	counts  map[uint]int
+	methods map[uint][]string
+}
+
+func (f *fakeRdMappingRepo) AuthMethodsByCspRoleIDs([]uint) (map[uint][]string, error) {
+	return f.methods, nil
+}
 
 func (f *fakeRdMappingRepo) CountMappingsByCspRoleIDs(ids []uint) (map[uint]int, error) {
 	if f.counts == nil {
@@ -569,4 +579,57 @@ func TestReadiness_Trust_SkipsNotReadyAndNonAws(t *testing.T) {
 	_, err = g.svc.GetReadiness(context.Background(), 1, adminIssue)
 	require.NoError(t, err)
 	assert.Empty(t, tr2.calls)
+}
+
+// 관리용 값이 빠진 SAML 은 키 이름만 알려주고 판정 상태는 바꾸지 않는다. 조회로 SAML 연결 테스트를 하지 않는다
+func TestReadiness_SamlManagementKeysAndNoConnectionTest(t *testing.T) {
+	saml := func(id uint, active bool, values map[string]string) *model.CspIdpConfig {
+		return &model.CspIdpConfig{ID: id, Name: fmt.Sprintf("saml-%d", id), CspAccountID: 1, AuthMethod: model.AuthMethodSAML, IsActive: active, Config: values}
+	}
+	full := samlConfigValues(configKeyManagementSamlClient, "SECRET-VALUE")
+	base := newRdFixture()
+	before, err := base.svc.GetReadiness(context.Background(), base.account.ID, ReadinessOptions{LiveChecks: true})
+	require.NoError(t, err)
+
+	f := newRdFixture()
+	f.configs.configs = append(f.configs.configs, saml(901, true, full), saml(902, true, samlConfigValues()), saml(903, true, nil), saml(904, false, nil))
+	resp, err := f.svc.GetReadiness(context.Background(), f.account.ID, ReadinessOptions{LiveChecks: true})
+	require.NoError(t, err)
+	assert.Equal(t, stageStatus(t, before), stageStatus(t, resp), "판정 상태는 그대로")
+	detail := resp.Stages[2].Detail
+	assert.Contains(t, detail, "saml-902(id=902): "+configKeyManagementSamlClient)
+	assert.Contains(t, detail, "saml-903(id=903): role_arn,saml_provider_arn,"+configKeyManagementSamlClient)
+	assert.NotContains(t, detail[strings.Index(detail, "관리용 값이 빠진"):], "saml-901")
+	assert.NotContains(t, detail[strings.Index(detail, "관리용 값이 빠진"):], "saml-904")
+	body, err := json.Marshal(resp)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "SECRET-VALUE")
+	assert.Equal(t, base.conn.calls, f.conn.calls, "SAML 은 자동으로 연결 테스트하지 않는다")
+}
+
+// 매핑과 소속 Config 의 인증 방식이 다르면 알려주기만 한다
+func TestReadiness_MappingMismatchIsShown(t *testing.T) {
+	f := newRdFixture()
+	require.NotEmpty(t, f.roles.roles)
+	role := f.roles.roles[0]
+	before, err := f.svc.GetReadiness(context.Background(), f.account.ID, ReadinessOptions{})
+	require.NoError(t, err)
+	for _, r := range before.CspRoles {
+		assert.Empty(t, r.MappingWarning)
+	}
+	body, _ := json.Marshal(before)
+	assert.NotContains(t, string(body), "mappingWarning", "다르지 않으면 응답 형식이 그대로다")
+
+	f.mappings.methods = map[uint][]string{role.ID: {"OIDC", "SAML"}}
+	resp, err := f.svc.GetReadiness(context.Background(), f.account.ID, ReadinessOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, stageStatus(t, before), stageStatus(t, resp))
+	for _, r := range resp.CspRoles {
+		if r.CspRoleID == role.ID {
+			assert.Contains(t, r.MappingWarning, "(SAML)")
+		} else {
+			assert.Empty(t, r.MappingWarning)
+		}
+	}
+	assert.Contains(t, resp.Stages[5].Detail, "1건")
 }
