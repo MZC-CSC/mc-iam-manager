@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/m-cmp/mc-iam-manager/model"
+	"github.com/m-cmp/mc-iam-manager/repository"
+	"gorm.io/gorm"
 )
 
 // AWS 사용자 발급의 SAML 설정 (IAM-TECH-058 3단계).
@@ -94,4 +97,51 @@ func (s *CspRoleService) guardUserSamlClient(ext map[string]interface{}) error {
 		}
 	}
 	return nil
+}
+
+// samlIssuePairLookup 대상 Role 의 사용자용 쌍 기록 (테스트는 fake)
+type samlIssuePairLookup func(role *model.CspRole, client string) (*model.CspSamlRolePair, error)
+
+func dbIssuePairLookup(db *gorm.DB) samlIssuePairLookup {
+	return func(role *model.CspRole, client string) (*model.CspSamlRolePair, error) {
+		if db == nil {
+			return nil, errors.New("database is not available")
+		}
+		return repository.NewCspSamlRolePairRepository(db).Find(model.SamlPairOwnerCspRole, role.ID, client, issueSamlPair(role))
+	}
+}
+
+// checkIssuePairReady 서비스 계정 방식 발급 전에 그 Role 의 쌍이 Keycloak 에 반영됐는지 기록으로 확인한다 (DB 만 본다).
+// 쌍이 없으면 교환은 되지만 AWS 가 거절하므로, 원인과 조치를 먼저 알린다
+func checkIssuePairReady(role *model.CspRole, client string, lookup samlIssuePairLookup) error {
+	row, err := lookup(role, client)
+	if err != nil {
+		return fmt.Errorf("failed to check the SAML role pair of CSP role %d: %w", role.ID, err)
+	}
+	if row == nil {
+		return samlConfigMissingErrorf("[설정 누락: Keycloak] CspRole(id=%d)의 사용자용 Role 쌍이 SAML 클라이언트 '%s' 에 없음(기록 없음). "+
+			"조치: %s {\"dryRun\":false} 로 매핑된 Role 의 쌍을 반영", role.ID, client, samlPairSyncAdvice)
+	}
+	if row.Status != model.SamlPairApplied {
+		return samlConfigMissingErrorf("[설정 누락: Keycloak] CspRole(id=%d)의 사용자용 Role 쌍이 반영되지 않음(%s: %s). "+
+			"조치: 원인을 고친 뒤 %s {\"dryRun\":false}", role.ID, row.Status, row.LastError, samlPairSyncAdvice)
+	}
+	return nil
+}
+
+// issueAwsSamlAssertion AWS 사용자 발급의 SAML assertion. 서비스 계정 방식이면 사용자용 교환 클라이언트로 교환하고(토큰 → 교환 → logout),
+// 실패해도 password grant 로 바꾸지 않는다. 아니면 지금처럼 password grant 다. assertion 은 로그·오류에 넣지 않는다
+func issueAwsSamlAssertion(ctx context.Context, role *model.CspRole, client string, kc KeycloakService, issuer samlAssertionIssuer) (string, error) {
+	if !samlIssueByServiceAccount(role) {
+		return kc.GetSamlAssertionByServiceAccount(ctx, client)
+	}
+	if issuer == nil {
+		issuer = defaultSamlIssuer
+	}
+	assertion, err := issuer.Issue(ctx, SamlExchangeClientIssue, client)
+	if err != nil {
+		return "", fmt.Errorf("SAML token exchange with %s for the SAML client %s failed (the password grant is not used instead): %w. "+
+			"조치: POST /api/setup/keycloak-saml 결과(사용자용 교환 policy·SAML 클라이언트)와 Role 쌍(%s) 확인", SamlExchangeClientIssue, client, err, samlPairSyncAdvice)
+	}
+	return assertion, nil
 }
