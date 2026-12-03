@@ -727,3 +727,102 @@ func TestReadiness_MappingMismatchIsShown(t *testing.T) {
 	}
 	assert.Contains(t, resp.Stages[5].Detail, "1건")
 }
+
+// ⑦ AWS SAML Role 은 실제 assume 없이 발급 설정을 DB 값으로만 확인한다 (IAM-TECH-058 3단계)
+func TestReadiness_SamlIssueSettings(t *testing.T) {
+	samlRole := func(f *rdFixture, ext string, cfgValues map[string]string) *model.CspRole {
+		cfg := &model.CspIdpConfig{ID: 20, Name: "aws-saml", CspAccountID: 1, AuthMethod: model.AuthMethodSAML, IsActive: true, Config: cfgValues}
+		role := &model.CspRole{ID: 200, Name: "mciam-saml", CspType: "aws", Status: "created", IdpIdentifier: pairProvider,
+			IamIdentifier: "arn:aws:iam::111122223333:role/mciam-saml", CspAccountID: uintP(1), CspIdpConfigID: uintP(20), CspIdpConfig: cfg}
+		if ext != "" {
+			role.ExtendedConfig = map[string]interface{}{configKeyUserSamlClient: ext}
+		}
+		f.configs.configs = append(f.configs.configs, cfg)
+		f.roles.roles = append(f.roles.roles, role)
+		f.mappings.counts[200] = 1
+		return role
+	}
+	issue := func(t *testing.T, f *rdFixture) (model.ReadinessStage, model.CspRoleReadiness) {
+		t.Helper()
+		resp, err := f.svc.GetReadiness(context.Background(), 1, adminIssue)
+		require.NoError(t, err)
+		for _, rr := range resp.CspRoles {
+			if rr.CspRoleID == 200 {
+				return resp.Stages[6], rr
+			}
+		}
+		t.Fatal("SAML role not in response")
+		return model.ReadinessStage{}, model.CspRoleReadiness{}
+	}
+	newCfg := map[string]string{"saml_provider_arn": pairProvider, configKeyUserSamlClient: "user-saml"}
+
+	t.Run("서비스 계정 방식, 쌍 applied", func(t *testing.T) {
+		f := newRdFixture()
+		samlRole(f, "", newCfg)
+		var looked []string
+		f.svc.issuePairs = func(role *model.CspRole, client string) (*model.CspSamlRolePair, error) {
+			looked = append(looked, client)
+			return &model.CspSamlRolePair{Status: model.SamlPairApplied}, nil
+		}
+		stage, rr := issue(t, f)
+		assert.Equal(t, model.ReadinessNotApplicable, rr.IssueStatus)
+		assert.Contains(t, rr.IssueDetail, "서비스 계정")
+		assert.Contains(t, rr.IssueDetail, "saml_client_id=user-saml(소속 IdP Config)")
+		assert.Contains(t, rr.IssueDetail, "Role 쌍 applied")
+		assert.Equal(t, []string{"user-saml"}, looked)
+		assert.Equal(t, model.ReadinessOK, stage.Status, "OIDC Role 판정은 그대로")
+		assert.Equal(t, []string{rdRole}, f.assumer.calls, "SAML Role 로 AWS 를 부르지 않는다")
+	})
+	t.Run("CspRole 값이 다르면 그 클라이언트로 쌍을 보고 알린다", func(t *testing.T) {
+		f := newRdFixture()
+		samlRole(f, "role-saml", newCfg)
+		var looked []string
+		f.svc.issuePairs = func(role *model.CspRole, client string) (*model.CspSamlRolePair, error) {
+			looked = append(looked, client)
+			return &model.CspSamlRolePair{Status: model.SamlPairApplied}, nil
+		}
+		_, rr := issue(t, f)
+		assert.Equal(t, []string{"role-saml"}, looked)
+		assert.Contains(t, rr.IssueDetail, "saml_client_id=role-saml(CspRole extendedConfig)")
+		assert.Contains(t, rr.IssueDetail, "설정 API 가 구성·판정하지 않음")
+	})
+	t.Run("쌍이 없으면 failed 와 조치", func(t *testing.T) {
+		f := newRdFixture()
+		f.roles.roles, f.configs.configs, f.mappings.counts = nil, nil, map[uint]int{}
+		samlRole(f, "", newCfg)
+		f.svc.issuePairs = func(*model.CspRole, string) (*model.CspSamlRolePair, error) { return nil, nil }
+		stage, rr := issue(t, f)
+		assert.Equal(t, model.ReadinessFailed, rr.IssueStatus)
+		assert.Contains(t, rr.IssueDetail, samlPairSyncAdvice)
+		assert.Equal(t, model.ReadinessNotApplicable, stage.Status)
+		assert.Contains(t, stage.Detail, "AWS SAML 발급 설정이 빠진 CSP Role 1건")
+		assert.Contains(t, stage.NextAction, samlPairSyncAdvice)
+		assert.Empty(t, f.assumer.calls)
+	})
+	t.Run("password grant 방식", func(t *testing.T) {
+		f := newRdFixture()
+		samlRole(f, "urn:amazon:webservices", map[string]string{"saml_provider_arn": pairProvider})
+		f.svc.issuePairs = func(*model.CspRole, string) (*model.CspSamlRolePair, error) {
+			t.Error("password grant 방식은 쌍을 보지 않는다")
+			return nil, nil
+		}
+		_, rr := issue(t, f)
+		assert.Equal(t, model.ReadinessNotApplicable, rr.IssueStatus)
+		assert.Contains(t, rr.IssueDetail, "password grant")
+	})
+	t.Run("saml_client_id 가 없으면 ⑤ 에서 설정 미완료", func(t *testing.T) {
+		f := newRdFixture()
+		samlRole(f, "", map[string]string{"saml_provider_arn": pairProvider})
+		_, rr := issue(t, f)
+		assert.Equal(t, model.ReadinessFailed, rr.Status)
+		assert.Contains(t, rr.Detail, "saml_client_id 미등록 (CspRole extendedConfig·소속 IdP Config 모두 없음)")
+		assert.Equal(t, model.ReadinessSkipped, rr.IssueStatus)
+	})
+	t.Run("관리용 SAML 클라이언트를 사용자용으로 쓰면 ⑤ 에서 설정 미완료", func(t *testing.T) {
+		f := newRdFixture()
+		samlRole(f, defaultManagementSamlClient, newCfg)
+		_, rr := issue(t, f)
+		assert.Equal(t, model.ReadinessFailed, rr.Status)
+		assert.Contains(t, rr.Detail, "관리용 SAML 클라이언트")
+	})
+}

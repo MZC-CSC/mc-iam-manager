@@ -66,7 +66,9 @@ type CspAccountReadinessService struct {
 	connTester    readinessConnectionTester
 	awsAssumer    readinessAwsAssumer
 	trust         readinessTrustVerifier // nil 이면 신뢰 정책 판정 생략
-	now           func() time.Time
+	// issuePairs AWS SAML 서비스 계정 방식의 Role 쌍 기록 (DB 만 본다, IAM-TECH-058). nil 이면 쌍은 확인하지 않는다
+	issuePairs samlIssuePairLookup
+	now        func() time.Time
 }
 
 // NewCspAccountReadinessService 새 CspAccountReadinessService 생성
@@ -81,6 +83,7 @@ func NewCspAccountReadinessService(db *gorm.DB) *CspAccountReadinessService {
 		connTester:    NewCspIdpConfigService(db, keycloakService),
 		awsAssumer:    NewAwsCredentialService(),
 		trust:         NewCspRoleService(db, keycloakService),
+		issuePairs:    dbIssuePairLookup(db),
 		now:           time.Now,
 	}
 }
@@ -493,7 +496,16 @@ func evaluateCspRole(role *model.CspRole, account *model.CspAccount) model.CspRo
 		}
 	}
 	if method == model.AuthMethodSAML {
-		if v, _ := role.ExtendedConfig["saml_client_id"].(string); strings.TrimSpace(v) == "" {
+		if account.CspType == "aws" {
+			// 발급과 같은 함수: CspRole extendedConfig → 소속 IdP Config (IAM-TECH-058)
+			if _, err := userSamlClientID(role); err != nil {
+				if v, _ := role.ExtendedConfig["saml_client_id"].(string); isManagementSamlClient(v, role.CspIdpConfig) {
+					problems = append(problems, "사용자용 saml_client_id 가 관리용 SAML 클라이언트")
+				} else {
+					problems = append(problems, "saml_client_id 미등록 (CspRole extendedConfig·소속 IdP Config 모두 없음)")
+				}
+			}
+		} else if v, _ := role.ExtendedConfig["saml_client_id"].(string); strings.TrimSpace(v) == "" {
 			problems = append(problems, "extendedConfig.saml_client_id 미등록")
 		}
 	}
@@ -555,7 +567,7 @@ func (s *CspAccountReadinessService) checkIssue(ctx context.Context, account *mo
 	tokenFetched := false
 	attempted, succeeded, issuable := 0, 0, 0
 
-	trustProblems := 0
+	trustProblems, samlProblems := 0, 0
 	for _, i := range candidates {
 		rr := &resp.CspRoles[i]
 		if tr := s.trustReadiness(ctx, account, rr, idents[rr.CspRoleID].role); tr != nil {
@@ -563,6 +575,16 @@ func (s *CspAccountReadinessService) checkIssue(ctx context.Context, account *mo
 			if tr.Status == model.TrustPolicyMissing || tr.Status == model.TrustPolicyMismatch {
 				trustProblems++
 			}
+		}
+		if account.CspType == "aws" && rr.AuthMethod == string(model.AuthMethodSAML) {
+			// 실제 assume 은 하지 않고, 발급에 필요한 설정을 DB 값으로만 확인한다 (호출을 늘리지 않음)
+			detail, ok := s.samlIssueSettings(idents[rr.CspRoleID].role)
+			rr.IssueStatus, rr.IssueDetail = model.ReadinessNotApplicable, detail
+			if !ok {
+				rr.IssueStatus = model.ReadinessFailed
+				samlProblems++
+			}
+			continue
 		}
 		if account.CspType != "aws" || rr.AuthMethod != string(model.AuthMethodOIDC) {
 			rr.IssueStatus = model.ReadinessNotApplicable
@@ -604,7 +626,14 @@ func (s *CspAccountReadinessService) checkIssue(ctx context.Context, account *mo
 	if attempted == 0 {
 		stage.Status = model.ReadinessNotApplicable
 		stage.Detail = "실제 발급 검사를 지원하는 CSP Role 없음 (현재 AWS OIDC 만 지원)"
+		if samlProblems > 0 {
+			stage.Detail += fmt.Sprintf(" | AWS SAML 발급 설정이 빠진 CSP Role %d건 (cspRoles[].issueDetail 참고)", samlProblems)
+			stage.NextAction = "cspRoles[].issueDetail 의 조치대로 saml_client_id·Role 쌍 설정 (" + samlPairSyncAdvice + ")"
+		}
 		return stage
+	}
+	if samlProblems > 0 {
+		stage.Detail += fmt.Sprintf(" | AWS SAML 발급 설정이 빠진 CSP Role %d건", samlProblems)
 	}
 	can := issuable > 0
 	resp.CanIssue = &can
@@ -670,4 +699,34 @@ func (s *CspAccountReadinessService) trustReadiness(ctx context.Context, account
 type roleIdentifiers struct {
 	iam, idp string
 	role     *model.CspRole
+}
+
+// samlIssueSettings AWS SAML Role 의 발급 설정 (DB 값만). 발급·진단과 같은 함수로 SAML 클라이언트와 방식을 정한다
+func (s *CspAccountReadinessService) samlIssueSettings(role *model.CspRole) (string, bool) {
+	const noAssume = "실제 assume 은 하지 않음 — 워크스페이스 기준 진단(POST /api/workspaces/credentials/validate) 사용"
+	if role == nil {
+		return "CSP Role 정보 없음", false
+	}
+	client, err := userSamlClientID(role)
+	if err != nil {
+		return "AWS SAML 발급 설정: " + err.Error(), false
+	}
+	source := "소속 IdP Config"
+	if v, _ := role.ExtendedConfig[configKeyUserSamlClient].(string); strings.TrimSpace(v) != "" {
+		source = "CspRole extendedConfig"
+	}
+	if !samlIssueByServiceAccount(role) {
+		return fmt.Sprintf("AWS SAML 발급 방식: password grant (소속 IdP Config 에 saml_client_id 없음), saml_client_id=%s(%s). %s", client, source, noAssume), true
+	}
+	prefix := fmt.Sprintf("AWS SAML 발급 방식: 서비스 계정(%s), saml_client_id=%s(%s)", SamlExchangeClientIssue, client, source)
+	if w := clientWarning(role, client); w != "" {
+		prefix += ". 소속 IdP Config 와 다른 클라이언트라 설정 API 가 구성·판정하지 않음 — 그 클라이언트의 교환 permission·policy·mapper 확인"
+	}
+	if s.issuePairs == nil {
+		return prefix + ". " + noAssume, true
+	}
+	if err := checkIssuePairReady(role, client, s.issuePairs); err != nil {
+		return prefix + ". " + err.Error(), false
+	}
+	return prefix + ", Role 쌍 applied. " + noAssume, true
 }
