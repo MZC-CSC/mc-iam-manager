@@ -123,8 +123,13 @@ func (a *kcAdmin) judgeIssuePolicy(ctx context.Context, side *samlSide, authz, p
 	switch {
 	case detail.Logic == "POSITIVE" && len(g.SharedWith) > 0:
 		g.Case, g.AddClients = policyCaseSplit, newClients
+		// 예시 이름이 지금 policy 이름과 같으면 만들 수 없으므로 다른 이름을 권한다 (policy 이름은 realm 안에서 겹칠 수 없다)
+		newName := "mciam-saml-exchange-" + side.exchangeID
+		if newName == p.Name {
+			newName += "-only"
+		}
 		g.Steps = []string{
-			fmt.Sprintf("create a client policy (logic POSITIVE), for example %q, that allows %s", "mciam-saml-exchange-"+side.exchangeID, strings.Join(newClients, " and ")),
+			fmt.Sprintf("create a client policy (logic POSITIVE) with a new name, for example %q, that allows %s", newName, strings.Join(newClients, " and ")),
 			fmt.Sprintf("GET the token-exchange permission %s of %s and PUT it back with the full value and policies set to only the new policy, in one request; do not attach the new policy next to %q (with UNANIMOUS the new client is refused until the old one is removed)", permID, side.samlID, p.Name),
 			fmt.Sprintf("leave %q as it is for the other permissions", p.Name),
 			rerun,

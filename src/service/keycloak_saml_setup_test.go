@@ -654,6 +654,12 @@ func TestKeycloakSamlSetup_IssuePolicyJudgement(t *testing.T) {
 			attach(awsSamlClientIDExample, "shared")(k)
 			attach(other, "shared")(k)
 		}, wantCase: policyCaseSplit, diff: "would allow the exchange to them too", add: []string{SamlExchangeClientIssue, legacy}},
+		{name: "B: 공유 policy 이름이 설정 API 의 이름이면 다른 이름을 권함", change: func(k *statefulKeycloak) {
+			id := "mciam-saml-exchange-" + SamlExchangeClientIssue
+			policy(id, SamlExchangeClientIssue)(k)
+			attach(awsSamlClientIDExample, id)(k)
+			attach(other, id)(k)
+		}, wantCase: policyCaseSplit, diff: "also used by", add: []string{SamlExchangeClientIssue}},
 		{name: "policy 가 2개", change: func(k *statefulKeycloak) {
 			policy("legacy-exchange", legacy)(k)
 			attach(awsSamlClientIDExample, "legacy-exchange", k.attached["perm-"+k.uuid(awsSamlClientIDExample)][0])(k)
@@ -711,6 +717,7 @@ func TestKeycloakSamlSetup_IssuePolicyJudgement(t *testing.T) {
 				assert.Empty(t, g.SharedWith)
 			case policyCaseSplit:
 				assert.NotEmpty(t, g.SharedWith)
+				assert.NotContains(t, g.Steps[0], fmt.Sprintf("%q,", g.PolicyName), "새 policy 이름은 지금 policy 이름과 달라야 한다")
 				assert.Contains(t, steps, "in one request")
 				assert.Contains(t, steps, "do not attach the new policy next to")
 			}
