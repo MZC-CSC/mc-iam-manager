@@ -31,6 +31,9 @@ type fakePairKC struct {
 	removeErr  error
 	problemErr error
 	calls      []string
+	// policyWarning·policyErr 교환 policy 확인 결과
+	policyWarning string
+	policyErr     error
 }
 
 func newFakePairKC(clients ...string) *fakePairKC {
@@ -116,6 +119,13 @@ func (f *fakePairKC) Remove(_ context.Context, row *model.CspSamlRolePair) error
 	return nil
 }
 
+func (f *fakePairKC) PolicyWarning(_ context.Context, client string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "policy "+client)
+	return f.policyWarning, f.policyErr
+}
+
 func (f *fakePairKC) has(client, pair string) (role, assigned bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -161,8 +171,10 @@ func newPairFixture(t *testing.T) *pairFixture {
 
 func (f *pairFixture) role(t *testing.T, name string, ext map[string]interface{}) *model.CspRole {
 	t.Helper()
+	// fixture 의 값을 가리키지 않게 복사한다 (gorm Update 가 포인터 필드를 통해 fixture 값을 바꾸지 않도록)
+	cfgID, accountID := f.cfg.ID, f.cfg.CspAccountID
 	role := &model.CspRole{Name: name, CspType: "aws", Status: "created", IamIdentifier: "arn:aws:iam::111111111111:role/" + name,
-		IdpIdentifier: pairProvider, CspIdpConfigID: &f.cfg.ID, CspAccountID: &f.cfg.CspAccountID, ExtendedConfig: ext}
+		IdpIdentifier: pairProvider, CspIdpConfigID: &cfgID, CspAccountID: &accountID, ExtendedConfig: ext}
 	require.NoError(t, f.db.Create(role).Error)
 	return role
 }

@@ -60,7 +60,7 @@ func (h *CspIdpConfigHandler) CreateCspIdpConfig(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Config is required"})
 	}
 
-	idpConfig, err := h.cspIdpConfigService.CreateCspIdpConfig(&req)
+	idpConfig, pairs, err := h.cspIdpConfigService.CreateCspIdpConfigAndSyncPairs(&req)
 	if err != nil {
 		if service.IsIdpConfigRequestError(err) {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -68,7 +68,7 @@ func (h *CspIdpConfigHandler) CreateCspIdpConfig(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("Failed to create IDP config: %v", err)})
 	}
 
-	return c.JSON(http.StatusCreated, idpConfig)
+	return c.JSON(http.StatusCreated, withSamlPairs(idpConfig, pairs))
 }
 
 // ListCspIdpConfigs godoc
@@ -158,7 +158,7 @@ func (h *CspIdpConfigHandler) UpdateCspIdpConfig(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid request format"})
 	}
 
-	idpConfig, err := h.cspIdpConfigService.UpdateCspIdpConfig(configID, &req)
+	idpConfig, pairs, err := h.cspIdpConfigService.UpdateCspIdpConfigAndSyncPairs(configID, &req)
 	if err != nil {
 		if err.Error() == fmt.Sprintf("IDP config not found with ID: %d", configID) {
 			return c.JSON(http.StatusNotFound, map[string]string{"error": err.Error()})
@@ -169,7 +169,7 @@ func (h *CspIdpConfigHandler) UpdateCspIdpConfig(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("Failed to update IDP config: %v", err)})
 	}
 
-	return c.JSON(http.StatusOK, idpConfig)
+	return c.JSON(http.StatusOK, withSamlPairs(idpConfig, pairs))
 }
 
 // DeleteCspIdpConfig godoc
@@ -333,4 +333,15 @@ func (h *CspIdpConfigHandler) BulkHealthCheck(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, result)
+}
+
+// withSamlPairs Config 저장 응답에 사용자용 Role 쌍 결과를 덧붙인다 (IAM-TECH-058). 쌍을 맞추지 않았으면 기존 응답 그대로다
+func withSamlPairs(cfg *model.CspIdpConfig, pairs *model.SamlPairConfigSync) interface{} {
+	if pairs == nil {
+		return cfg
+	}
+	return struct {
+		*model.CspIdpConfig
+		*model.SamlPairConfigSync
+	}{cfg, pairs}
 }

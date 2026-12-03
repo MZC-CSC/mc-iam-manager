@@ -116,3 +116,40 @@ func TestSyncSamlRolePairs_DryRunDefault(t *testing.T) {
 	rec := guardCall(t, http.MethodPost, "/api/setup/keycloak-saml/role-pairs/sync", `{"dryRun":"no"}`, nil, h.SyncSamlRolePairs)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+// 전환 A: IdP Config 저장 응답. 대상이 되면 samlPairs·warnings 를 덧붙이고(Keycloak 이 없어도 저장은 성공), 아니면 응답이 그대로다
+func TestIdpConfigSaveResponseWithSamlPairs(t *testing.T) {
+	db := setupAuthMethodTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.CspSamlRolePair{}, &model.CspIdpConfig{}, &model.CspAccount{}))
+	role, cfg := seedSamlPairRole(t, db, "t058a-cfg", "")
+	master := &model.RoleMaster{Name: "t058a-master"}
+	require.NoError(t, db.Create(master).Error)
+	require.NoError(t, db.Create(&model.RoleMasterCspRoleMapping{RoleID: master.ID, CspRoleID: role.ID, AuthMethod: "SAML"}).Error)
+	require.NoError(t, db.Model(role).Update("extended_config", nil).Error)
+	h := NewCspIdpConfigHandler(db)
+	id := map[string]string{"configId": fmt.Sprint(cfg.ID)}
+
+	rec := guardCall(t, http.MethodPut, "/api/csp-idp-configs/id/x", `{"description":"only text"}`, id, h.UpdateCspIdpConfig)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var plain map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &plain))
+	assert.NotContains(t, plain, "samlPairs", "대상이 아니면 응답이 그대로다")
+	assert.NotContains(t, plain, "warnings")
+
+	body := `{"config":{"saml_provider_arn":"arn:aws:iam::111111111111:saml-provider/kc","saml_client_id":"urn:amazon:webservices"}}`
+	rec = guardCall(t, http.MethodPut, "/api/csp-idp-configs/id/x", body, id, h.UpdateCspIdpConfig)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out struct {
+		ID        uint                      `json:"id"`
+		Config    map[string]string         `json:"config"`
+		SamlPairs []*model.SamlPairSyncItem `json:"samlPairs"`
+		Warnings  []string                  `json:"warnings"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, cfg.ID, out.ID, "Config 필드는 그대로 응답한다")
+	assert.Equal(t, "urn:amazon:webservices", out.Config["saml_client_id"], "Keycloak 이 실패해도 저장은 성공")
+	require.Len(t, out.SamlPairs, 1)
+	assert.Equal(t, model.SamlPairResultFailed, out.SamlPairs[0].Result)
+	assert.NotEmpty(t, out.Warnings)
+	assert.Contains(t, rec.Body.String(), "role-pairs/sync")
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/m-cmp/mc-iam-manager/model"
 )
@@ -21,6 +22,8 @@ type samlPairKeycloak interface {
 	Problem(ctx context.Context, row *model.CspSamlRolePair) (string, error)
 	// Remove IAM 이 할당했으면 할당을 풀고, IAM 이 만든 role 이면(id 가 같을 때만) 지운다
 	Remove(ctx context.Context, row *model.CspSamlRolePair) error
+	// PolicyWarning 사용자용 SAML 클라이언트의 교환 설정이 정상 조건과 다르면 안내 문구 (읽기만, 바꾸지 않는다)
+	PolicyWarning(ctx context.Context, samlClientID string) (string, error)
 }
 
 type kcIssuePairs struct{}
@@ -143,4 +146,52 @@ func (a *kcAdmin) lookupClientRole(ctx context.Context, rolesPath, name string) 
 			return nil, nil
 		}
 	}
+}
+
+func (kcIssuePairs) PolicyWarning(ctx context.Context, samlClientID string) (string, error) {
+	a, err := newKcAdmin(ctx)
+	if err != nil {
+		return "", err
+	}
+	exchange, saml, reason, err := issueClients(ctx, a, samlClientID)
+	if err != nil {
+		return "", err
+	}
+	if reason != nil {
+		return reason.Error(), nil
+	}
+	var perm struct {
+		Enabled bool              `json:"enabled"`
+		Scopes  map[string]string `json:"scopePermissions"`
+	}
+	if err := a.do(ctx, "client permission lookup", http.MethodGet, "/clients/"+saml.ID+"/management/permissions", nil, &perm); err != nil {
+		return "", err
+	}
+	setupAdvice := "run POST /api/setup/keycloak-saml and follow its result"
+	permID := perm.Scopes["token-exchange"]
+	if !perm.Enabled || permID == "" {
+		return fmt.Sprintf("the token-exchange permission of the SAML client %s is not enabled, so %s cannot exchange tokens; %s", samlClientID, SamlExchangeClientIssue, setupAdvice), nil
+	}
+	rm, err := a.findClient(ctx, "realm-management")
+	if err != nil {
+		return "", err
+	}
+	if rm == nil {
+		return "", &kcCallError{Op: "realm-management client lookup", Reason: "client not found"}
+	}
+	authz := "/clients/" + rm.ID + "/authz/resource-server"
+	var attached []kcPolicyRep
+	if err := a.do(ctx, "exchange policy lookup", http.MethodGet, authz+"/policy/"+permID+"/associatedPolicies", nil, &attached); err != nil {
+		return "", err
+	}
+	if len(attached) == 0 {
+		return fmt.Sprintf("no exchange policy is attached to the token-exchange permission of the SAML client %s; %s", samlClientID, setupAdvice), nil
+	}
+	side := &samlSide{purpose: model.SamlPairPurposeIssue, exchangeID: SamlExchangeClientIssue, samlID: samlClientID, exchange: exchange, saml: saml}
+	diffs, g, err := a.judgeIssuePolicy(ctx, side, authz, permID, attached)
+	if err != nil || len(diffs) == 0 {
+		return "", err
+	}
+	return fmt.Sprintf("the user token-exchange policy of the SAML client %s differs from the expected settings (case %s: %s); %s",
+		samlClientID, g.Case, strings.Join(diffs, "; "), setupAdvice), nil
 }

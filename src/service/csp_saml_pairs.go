@@ -272,7 +272,12 @@ func (s *SamlPairService) Resync(dryRun bool) (*model.SamlPairSyncResult, error)
 	ctx, cancel := samlPairContext()
 	defer cancel()
 
-	plan, warnings, err := s.plan(ctx)
+	return s.resync(ctx, dryRun, nil)
+}
+
+// resync 계획을 세우고 적용한다. only 가 있으면 그 Role(지워지지 않은 것)만 다룬다. 잠금은 호출자가 잡는다
+func (s *SamlPairService) resync(ctx context.Context, dryRun bool, only func(*model.CspRole) bool) (*model.SamlPairSyncResult, error) {
+	plan, warnings, err := s.plan(ctx, only)
 	if err != nil {
 		return nil, err
 	}
@@ -313,8 +318,8 @@ func (s *SamlPairService) Resync(dryRun bool) (*model.SamlPairSyncResult, error)
 	return res, nil
 }
 
-// plan 매핑된 CspRole 과 기록이 있는 CspRole 을 모두 보고 할 일을 정한다 (읽기만)
-func (s *SamlPairService) plan(ctx context.Context) ([]*plannedPair, []string, error) {
+// plan 매핑된 CspRole 과 기록이 있는 CspRole 을 모두 보고 할 일을 정한다 (읽기만). only 가 있으면 그 Role 만 본다
+func (s *SamlPairService) plan(ctx context.Context, only func(*model.CspRole) bool) ([]*plannedPair, []string, error) {
 	var mapped []uint
 	if err := s.db.Model(&model.RoleMasterCspRoleMapping{}).Distinct().Pluck("csp_role_id", &mapped).Error; err != nil {
 		return nil, nil, fmt.Errorf("failed to list mapped CSP roles: %w", err)
@@ -355,6 +360,9 @@ func (s *SamlPairService) plan(ctx context.Context) ([]*plannedPair, []string, e
 		role, err := s.loadRole(id)
 		if err != nil {
 			return nil, nil, err
+		}
+		if only != nil && (role == nil || !only(role)) {
+			continue
 		}
 		rows, err := s.pairs.ListByOwner(model.SamlPairOwnerCspRole, id)
 		if err != nil {
@@ -418,4 +426,62 @@ func (s *SamlPairService) plan(ctx context.Context) ([]*plannedPair, []string, e
 		log.Printf("[INFO] SAML role pair resync: nothing to do")
 	}
 	return plan, warnings, nil
+}
+
+// configIssueClient Config 가 서비스 계정 방식 발급 대상이면(활성 aws SAML 이고 saml_client_id 가 있음) 그 사용자용 클라이언트
+func configIssueClient(cfg *model.CspIdpConfig) string {
+	if cfg == nil || !cfg.IsActive || !isAwsSamlConfig(cfg) {
+		return ""
+	}
+	return idpConfigValue(cfg, configKeyUserSamlClient)
+}
+
+// SyncAfterConfigSave IdP Config 를 저장한 뒤 그 Config 의 매핑된 CspRole 쌍을 재동기화와 같은 코드로 맞춘다 (IAM-TECH-058, 전환 A).
+// 저장 결과로 서비스 계정 방식 대상이 되었거나 사용자용 클라이언트가 바뀐 경우에만 실행하고(그 밖은 nil, Keycloak 호출 없음),
+// 값을 지워 기존 방식으로 돌아갈 때는 쌍을 지우지 않는다. Keycloak 이 실패해도 저장은 이미 끝났고 warnings 로 알린다.
+func (s *SamlPairService) SyncAfterConfigSave(before *model.CspIdpConfig, configID uint) *model.SamlPairConfigSync {
+	after, err := s.configs.GetByID(configID)
+	if err != nil || after == nil {
+		if err != nil {
+			log.Printf("[WARN] IdP config %d: SAML role pair sync skipped: %v", configID, err)
+		}
+		return nil
+	}
+	client := configIssueClient(after)
+	if client == "" || client == configIssueClient(before) {
+		return nil
+	}
+
+	keycloakSamlSetupMu.Lock()
+	defer keycloakSamlSetupMu.Unlock()
+	ctx, cancel := samlPairContext()
+	defer cancel()
+
+	out := &model.SamlPairConfigSync{Items: []*model.SamlPairSyncItem{}, Warnings: []string{}}
+	res, err := s.resync(ctx, false, func(role *model.CspRole) bool {
+		return role.CspIdpConfigID != nil && *role.CspIdpConfigID == configID
+	})
+	if err != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("the SAML role pairs of IdP config %d could not be synced: %v; retry with %s {\"dryRun\":false}", configID, err, samlPairSyncAdvice))
+	} else {
+		out.Items = res.Items
+		out.Warnings = append(out.Warnings, res.Warnings...)
+		for _, it := range res.Items {
+			switch {
+			case it.Result == model.SamlPairResultFailed:
+				out.Warnings = append(out.Warnings, fmt.Sprintf("CSP role %d (%s): the SAML role pair could not be synced (%s); issuing SAML credentials with this role fails until it is fixed; retry with %s {\"dryRun\":false}",
+					it.CspRoleID, it.CspRoleName, it.Error, samlPairSyncAdvice))
+			case it.Action == model.SamlPairActionSkip:
+				out.Warnings = append(out.Warnings, fmt.Sprintf("CSP role %d (%s): the SAML role pair was not synced (%s); fix it and retry with %s {\"dryRun\":false}",
+					it.CspRoleID, it.CspRoleName, it.Reason, samlPairSyncAdvice))
+			}
+		}
+	}
+	// 교환 policy 가 정상이 아니면 쌍이 있어도 교환이 막히므로, 설정 API 를 다시 실행하라고 알린다 (policy 는 바꾸지 않는다)
+	if w, err := s.kc.PolicyWarning(ctx, client); err != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("the token-exchange settings of the SAML client %s could not be checked: %v; run POST /api/setup/keycloak-saml to check them", client, err))
+	} else if w != "" {
+		out.Warnings = append(out.Warnings, w)
+	}
+	return out
 }

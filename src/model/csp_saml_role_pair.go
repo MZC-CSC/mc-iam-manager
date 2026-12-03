@@ -157,3 +157,9 @@ type SamlPairSyncResult struct {
 	Items    []*SamlPairSyncItem `json:"items"`
 	Warnings []string            `json:"warnings"`
 }
+
+// SamlPairConfigSync IdP Config 저장 뒤 그 Config 의 사용자용 Role 쌍을 맞춘 결과 (Config 응답에 덧붙인다)
+type SamlPairConfigSync struct {
+	Items    []*SamlPairSyncItem `json:"samlPairs"`
+	Warnings []string            `json:"warnings"`
+}

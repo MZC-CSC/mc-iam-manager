@@ -27,6 +27,8 @@ type CspIdpConfigService struct {
 	// 관리용 SAML 인증에서 테스트가 바꿔 끼울 때만 쓴다 (nil 이면 실제 Keycloak·STS)
 	samlIssuer samlAssertionIssuer
 	samlSts    samlStsCaller
+	// pairSyncer Config 저장 뒤 사용자용 Role 쌍 맞추기 (nil 이면 SamlPairService)
+	pairSyncer configPairSyncer
 }
 
 // NewCspIdpConfigService 새 CspIdpConfigService 인스턴스 생성
@@ -152,6 +154,49 @@ func (s *CspIdpConfigService) UpdateCspIdpConfig(id uint, req *model.UpdateCspId
 
 	log.Printf("Updated CSP IDP config: %s (ID: %d)", idpConfig.Name, idpConfig.ID)
 	return idpConfig, nil
+}
+
+// configPairSyncer IdP Config 저장 뒤 사용자용 Role 쌍 맞추기 (IAM-TECH-058). 테스트는 Keycloak 을 가짜로 바꾼 SamlPairService
+type configPairSyncer interface {
+	SyncAfterConfigSave(before *model.CspIdpConfig, configID uint) *model.SamlPairConfigSync
+}
+
+func (s *CspIdpConfigService) configPairs() configPairSyncer {
+	if s.pairSyncer == nil {
+		s.pairSyncer = NewSamlPairService(s.db)
+	}
+	return s.pairSyncer
+}
+
+// CreateCspIdpConfigAndSyncPairs Config 를 만든 뒤, 서비스 계정 방식 aws SAML Config 이면 그 Config 의 쌍을 맞춘다.
+// 저장 전 검증에서 거절되면 Keycloak 을 부르지 않는다. 쌍 결과가 없으면(대상 아님) nil 이다
+func (s *CspIdpConfigService) CreateCspIdpConfigAndSyncPairs(req *model.CreateCspIdpConfigRequest) (*model.CspIdpConfig, *model.SamlPairConfigSync, error) {
+	cfg, err := s.CreateCspIdpConfig(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, s.configPairs().SyncAfterConfigSave(nil, cfg.ID), nil
+}
+
+// UpdateCspIdpConfigAndSyncPairs Config 를 고친 뒤, 서비스 계정 방식 대상이 되었거나 사용자용 클라이언트가 바뀌었으면 그 Config 의 쌍을 맞춘다
+func (s *CspIdpConfigService) UpdateCspIdpConfigAndSyncPairs(id uint, req *model.UpdateCspIdpConfigRequest) (*model.CspIdpConfig, *model.SamlPairConfigSync, error) {
+	before, err := s.cspIdpConfigRepo.GetByID(id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get IDP config: %w", err)
+	}
+	if before != nil {
+		copied := *before
+		copied.Config = make(map[string]string, len(before.Config))
+		for k, v := range before.Config {
+			copied.Config[k] = v
+		}
+		before = &copied
+	}
+	cfg, err := s.UpdateCspIdpConfig(id, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, s.configPairs().SyncAfterConfigSave(before, cfg.ID), nil
 }
 
 // DeleteCspIdpConfig CSP IDP 설정 삭제
