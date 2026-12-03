@@ -124,6 +124,9 @@ func supportsConnectionTest(cspType string, cfg *model.CspIdpConfig) bool {
 		return true
 	case model.AuthMethodSecretKey:
 		return !cfg.IsEncrypted()
+	case model.AuthMethodSAML:
+		// 관리용 값이 모두 있어야 관리용 교환·AssumeRoleWithSAML 로 테스트할 수 있다 (IAM-TECH-058)
+		return len(missingManagementSamlKeys(cfg)) == 0
 	}
 	return false
 }
@@ -370,24 +373,40 @@ func (s *CspAccountReadinessService) checkProviderTrust(ctx context.Context, acc
 		return stage
 	}
 	var testable []*model.CspIdpConfig
+	var samlMissing []string // 관리용 값이 빠져 테스트하지 않는 aws SAML (키 이름만)
 	for _, cfg := range validConfigs {
 		if supportsConnectionTest(account.CspType, cfg) {
 			testable = append(testable, cfg)
+		} else if account.CspType == "aws" && cfg.AuthMethod == model.AuthMethodSAML {
+			samlMissing = append(samlMissing, fmt.Sprintf("%s(id=%d): %s", cfg.Name, cfg.ID, strings.Join(missingManagementSamlKeys(cfg), ",")))
 		}
+	}
+	samlNote := ""
+	if len(samlMissing) > 0 {
+		samlNote = "관리용 값이 빠진 SAML 은 테스트하지 않음 — " + strings.Join(samlMissing, "; ")
 	}
 	if len(testable) == 0 {
 		stage.Status = model.ReadinessNotApplicable
 		stage.Detail = fmt.Sprintf("%s 의 등록된 인증방식은 연결 테스트 미지원 — CSP 콘솔에서 Provider·Role 신뢰 설정을 직접 확인", account.CspType)
 		stage.GuideAnchor = "8-2"
+		if samlNote != "" {
+			stage.Detail = samlNote
+			stage.NextAction = "SAML IdP Config 에 role_arn·saml_provider_arn·" + configKeyManagementSamlClient + " 를 설정한 뒤 POST /api/setup/keycloak-saml 실행"
+		}
 		return stage
 	}
 	if !opts.LiveChecks {
 		stage.Status = model.ReadinessSkipped
 		stage.Detail = "CSP 실호출은 PlatformAdmin 만 수행"
+		if samlNote != "" {
+			stage.Detail += " | " + samlNote
+		}
 		return stage
 	}
 
+	// SAML 은 관리용 교환 클라이언트로 테스트하므로 ① OIDC 토큰과 관계없다. 실패해도 OIDC 로 바꿔 테스트하지 않는다
 	var oks, fails []string
+	samlFailed := false
 	for _, cfg := range testable {
 		if cfg.AuthMethod == model.AuthMethodOIDC && !kcOK {
 			fails = append(fails, fmt.Sprintf("%s(id=%d): Keycloak OIDC 토큰 없음(①)", cfg.Name, cfg.ID))
@@ -398,9 +417,16 @@ func (s *CspAccountReadinessService) checkProviderTrust(ctx context.Context, acc
 		cancel()
 		if err != nil {
 			fails = append(fails, fmt.Sprintf("%s(id=%d): %v", cfg.Name, cfg.ID, err))
+			samlFailed = samlFailed || cfg.AuthMethod == model.AuthMethodSAML
 		} else {
 			oks = append(oks, fmt.Sprintf("%s(id=%d)", cfg.Name, cfg.ID))
 		}
+	}
+	withNote := func(d string) string {
+		if samlNote != "" {
+			d += " | " + samlNote
+		}
+		return d
 	}
 	if len(oks) > 0 {
 		stage.Status = model.ReadinessOK
@@ -408,11 +434,15 @@ func (s *CspAccountReadinessService) checkProviderTrust(ctx context.Context, acc
 		if len(fails) > 0 {
 			stage.Detail += " | 실패: " + strings.Join(fails, "; ")
 		}
+		stage.Detail = withNote(stage.Detail)
 		return stage
 	}
 	stage.Status = model.ReadinessFailed
-	stage.Detail = strings.Join(fails, "; ")
+	stage.Detail = withNote(strings.Join(fails, "; "))
 	stage.NextAction = "AWS OIDC Provider(audience)·관리용 Role 신뢰 정책 확인 (가이드 2·3절)"
+	if samlFailed {
+		stage.NextAction += " / SAML: SAML provider·관리용 Role 의 신뢰 정책, Keycloak 관리용 교환 클라이언트(POST /api/setup/keycloak-saml 결과) 확인"
+	}
 	return stage
 }
 

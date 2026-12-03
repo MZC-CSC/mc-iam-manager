@@ -45,9 +45,15 @@ type fakeTokenKeycloak struct {
 	assertion                                       string
 	secretReads, tokens, exchanges, logouts         int
 	audience                                        string
+	// exchangeDelay 교환 응답을 늦춘다 (서버를 시작하기 전에만 정한다). 기다리는 동안 다른 요청은 막지 않는다
+	exchangeDelay time.Duration
 }
 
 func (f *fakeTokenKeycloak) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	if f.exchangeDelay > 0 && r.Form.Get("grant_type") == "urn:ietf:params:oauth:grant-type:token-exchange" {
+		time.Sleep(f.exchangeDelay)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -387,6 +393,67 @@ func TestSamlClientSeparationOnSave(t *testing.T) {
 			after, err := s.cspIdpConfigRepo.GetByID(cfg.ID)
 			require.NoError(t, err)
 			assert.Equal(t, before.Config, after.Config)
+		})
+	}
+}
+
+// readiness ④ 의 SAML 연결 테스트를 실제 교환 코드로 실행한다 (Keycloak HTTP 와 STS 는 가짜, 실제 AWS 호출 없음)
+func TestSamlConnectionTest_ExchangeLogoutAndTimeout(t *testing.T) {
+	ok := func(_ context.Context, _ string, _ *sts.AssumeRoleWithSAMLInput) (*sts.AssumeRoleWithSAMLOutput, error) {
+		return &sts.AssumeRoleWithSAMLOutput{Credentials: &ststypes.Credentials{AccessKeyId: aws.String("AKIA-MARKER"), SecretAccessKey: aws.String("SK-MARKER"),
+			SessionToken: aws.String("ST-MARKER"), Expiration: aws.Time(time.Now().Add(time.Hour))}}, nil
+	}
+	for _, tc := range []struct {
+		name    string
+		kc      *fakeTokenKeycloak
+		stsErr  error
+		timeout time.Duration
+		want    string // 비어 있으면 성공
+		sts     bool
+	}{
+		{name: "성공", kc: &fakeTokenKeycloak{}, timeout: 15 * time.Second, sts: true},
+		{name: "교환 403", kc: &fakeTokenKeycloak{exchangeStatus: 403}, timeout: 15 * time.Second, want: "HTTP 403"},
+		{name: "STS 거부", kc: &fakeTokenKeycloak{}, stsErr: errors.New("AccessDenied: not authorized"), timeout: 15 * time.Second, want: "AccessDenied", sts: true},
+		{name: "교환 중 시간 제한이 지남", kc: &fakeTokenKeycloak{exchangeDelay: 400 * time.Millisecond}, timeout: 100 * time.Millisecond, want: "AWS SAML connection test failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			issuer := useFakeTokenKeycloak(t, tc.kc)
+			_, db, cfg := newSamlSetupService(t)
+			cfg.Config[configKeyManagementSamlClient] = "mgmt-saml"
+			require.NoError(t, db.Save(cfg).Error)
+			s := NewCspIdpConfigService(db, &noOidcKeycloak{t: t})
+			s.samlIssuer = issuer
+			stsCalls := 0
+			s.samlSts = func(ctx context.Context, region string, in *sts.AssumeRoleWithSAMLInput) (*sts.AssumeRoleWithSAMLOutput, error) {
+				stsCalls++
+				out, _ := ok(ctx, region, in)
+				return out, tc.stsErr
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
+			defer cancel()
+			err := s.TestConnection(ctx, cfg.ID)
+			if tc.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.want)
+			}
+			assert.Equal(t, tc.sts, stsCalls == 1)
+			// 시간 제한이 지난 뒤에도 logout 은 보낸다 (교환 응답이 끝난 뒤 처리되므로 잠시 기다린다)
+			require.Eventually(t, func() bool {
+				tc.kc.mu.Lock()
+				defer tc.kc.mu.Unlock()
+				return tc.kc.logouts == 1
+			}, 3*time.Second, 20*time.Millisecond, "교환 뒤에는 성공·실패와 관계없이 logout 한다")
+			out := logs.String()
+			if err != nil {
+				out += err.Error()
+			}
+			assertNoSensitive(t, out)
+			for _, v := range []string{"AKIA-MARKER", "SK-MARKER", "ST-MARKER", base64.RawURLEncoding.EncodeToString([]byte(testAssertion)), "saml:Assertion"} {
+				assert.NotContains(t, out, v)
+			}
 		})
 	}
 }

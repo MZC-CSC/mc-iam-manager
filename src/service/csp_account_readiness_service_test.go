@@ -77,10 +77,17 @@ func (f *fakeRdTokens) GetImpersonationTokenByServiceAccount(ctx context.Context
 type fakeRdConnTester struct {
 	errs  map[uint]error
 	calls []uint
+	// limits 호출마다 남은 시간 제한 (없으면 0)
+	limits []time.Duration
 }
 
 func (f *fakeRdConnTester) TestConnection(ctx context.Context, id uint) error {
 	f.calls = append(f.calls, id)
+	var limit time.Duration
+	if d, ok := ctx.Deadline(); ok {
+		limit = time.Until(d)
+	}
+	f.limits = append(f.limits, limit)
 	return f.errs[id]
 }
 
@@ -582,7 +589,7 @@ func TestReadiness_Trust_SkipsNotReadyAndNonAws(t *testing.T) {
 }
 
 // 관리용 값이 빠진 SAML 은 키 이름만 알려주고 판정 상태는 바꾸지 않는다. 조회로 SAML 연결 테스트를 하지 않는다
-func TestReadiness_SamlManagementKeysAndNoConnectionTest(t *testing.T) {
+func TestReadiness_SamlManagementKeysAndConnectionTest(t *testing.T) {
 	saml := func(id uint, active bool, values map[string]string) *model.CspIdpConfig {
 		return &model.CspIdpConfig{ID: id, Name: fmt.Sprintf("saml-%d", id), CspAccountID: 1, AuthMethod: model.AuthMethodSAML, IsActive: active, Config: values}
 	}
@@ -604,7 +611,94 @@ func TestReadiness_SamlManagementKeysAndNoConnectionTest(t *testing.T) {
 	body, err := json.Marshal(resp)
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "SECRET-VALUE")
-	assert.Equal(t, base.conn.calls, f.conn.calls, "SAML 은 자동으로 연결 테스트하지 않는다")
+	assert.Equal(t, append(base.conn.calls, 901), f.conn.calls, "관리용 값이 모두 있는 활성 SAML 만 연결 테스트한다")
+	assert.Contains(t, resp.Stages[3].Detail, "saml-901(id=901)")
+	assert.Contains(t, resp.Stages[3].Detail, "saml-902(id=902): "+configKeyManagementSamlClient)
+	assert.NotContains(t, resp.Stages[3].Detail, "saml-904")
+}
+
+// ④ SAML 연결 테스트 (IAM-TECH-058): PlatformAdmin 조회에서만, 관리용 값이 모두 있는 활성 aws SAML Config 만
+func TestReadiness_SamlConnectionTest(t *testing.T) {
+	saml := func(id uint, values map[string]string) *model.CspIdpConfig {
+		return &model.CspIdpConfig{ID: id, Name: fmt.Sprintf("saml-%d", id), CspAccountID: 1, AuthMethod: model.AuthMethodSAML, IsActive: true, Config: values}
+	}
+	full := samlConfigValues(configKeyManagementSamlClient, "mgmt-saml")
+	samlOnly := func(cfgs ...*model.CspIdpConfig) *rdFixture {
+		f := newRdFixture()
+		f.configs.configs = cfgs
+		for _, role := range f.roles.roles {
+			role.CspIdpConfigID, role.CspIdpConfig = nil, nil
+		}
+		return f
+	}
+	stage4 := func(t *testing.T, f *rdFixture, opts ReadinessOptions) model.ReadinessStage {
+		t.Helper()
+		resp, err := f.svc.GetReadiness(context.Background(), f.account.ID, opts)
+		require.NoError(t, err)
+		require.Len(t, resp.Stages, 7)
+		return resp.Stages[3]
+	}
+
+	t.Run("SAML 만: 성공", func(t *testing.T) {
+		f := samlOnly(saml(901, full))
+		st := stage4(t, f, ReadinessOptions{LiveChecks: true})
+		assert.Equal(t, model.ReadinessOK, st.Status, st.Detail)
+		assert.Equal(t, []uint{901}, f.conn.calls)
+		require.Len(t, f.conn.limits, 1)
+		assert.True(t, f.conn.limits[0] > 0 && f.conn.limits[0] <= readinessLiveCallTimeout, "OIDC 와 같은 시간 제한: %v", f.conn.limits[0])
+	})
+	t.Run("SAML 만: 실패하면 실패, SAML 안내", func(t *testing.T) {
+		f := samlOnly(saml(901, full))
+		f.conn.errs[901] = errors.New("AWS SAML connection test failed: AccessDenied")
+		st := stage4(t, f, ReadinessOptions{LiveChecks: true})
+		assert.Equal(t, model.ReadinessFailed, st.Status)
+		assert.Contains(t, st.Detail, "AccessDenied")
+		assert.Contains(t, st.NextAction, "SAML")
+		assert.Equal(t, []uint{901}, f.conn.calls, "OIDC 로 바꿔 테스트하지 않는다")
+	})
+	t.Run("SAML 실패와 OIDC 성공은 따로 보인다", func(t *testing.T) {
+		f := newRdFixture()
+		f.configs.configs = append(f.configs.configs, saml(901, full))
+		f.conn.errs[901] = errors.New("saml failed")
+		st := stage4(t, f, ReadinessOptions{LiveChecks: true})
+		assert.Equal(t, model.ReadinessOK, st.Status)
+		assert.Contains(t, st.Detail, "연결 성공: aws-oidc(id=10)")
+		assert.Contains(t, st.Detail, "실패: saml-901(id=901): saml failed")
+		assert.Equal(t, []uint{10, 901}, f.conn.calls)
+	})
+	t.Run("Keycloak OIDC 토큰이 없어도 SAML 은 테스트한다", func(t *testing.T) {
+		f := newRdFixture()
+		f.tokens.ccErr = errors.New("no oidc client")
+		f.configs.configs = append(f.configs.configs, saml(901, full))
+		st := stage4(t, f, ReadinessOptions{LiveChecks: true})
+		assert.Equal(t, []uint{901}, f.conn.calls)
+		assert.Contains(t, st.Detail, "aws-oidc(id=10): Keycloak OIDC 토큰 없음")
+	})
+	t.Run("관리용 값이 빠지면 호출하지 않고 키만 안내", func(t *testing.T) {
+		f := samlOnly(saml(902, samlConfigValues()), saml(903, map[string]string{"role_arn": "SECRET-ROLE"}))
+		st := stage4(t, f, ReadinessOptions{LiveChecks: true})
+		assert.Empty(t, f.conn.calls)
+		assert.Equal(t, model.ReadinessNotApplicable, st.Status)
+		assert.NotContains(t, st.Detail, "미지원")
+		assert.Contains(t, st.Detail, "saml-902(id=902): "+configKeyManagementSamlClient)
+		assert.Contains(t, st.Detail, "saml-903(id=903): saml_provider_arn,"+configKeyManagementSamlClient)
+		assert.NotContains(t, st.Detail+st.NextAction, "SECRET-ROLE")
+		assert.Contains(t, st.NextAction, "/api/setup/keycloak-saml")
+	})
+	t.Run("일반 사용자 조회는 호출하지 않는다", func(t *testing.T) {
+		f := samlOnly(saml(901, full), saml(902, samlConfigValues()))
+		st := stage4(t, f, ReadinessOptions{LiveChecks: false, CheckIssue: true})
+		assert.Equal(t, model.ReadinessSkipped, st.Status)
+		assert.Empty(t, f.conn.calls)
+		assert.Contains(t, st.Detail, "saml-902(id=902)")
+	})
+	t.Run("aws 가 아니면 그대로 미지원", func(t *testing.T) {
+		f := samlOnly(saml(901, full))
+		f.account.CspType = "alibaba"
+		st := stage4(t, f, ReadinessOptions{LiveChecks: true})
+		assert.Empty(t, f.conn.calls)
+		assert.Contains(t, st.Detail, "미지원")
+	})
 }
 
 // 매핑과 소속 Config 의 인증 방식이 다르면 알려주기만 한다
