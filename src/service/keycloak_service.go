@@ -1915,6 +1915,9 @@ func (s *keycloakService) RemoveRealmRoleFromUser(ctx context.Context, kcUserId,
 	if err != nil {
 		return fmt.Errorf("failed to get realm role %s: %w", roleName, err)
 	}
+	if roles == nil { // JSON null 등 목록이 아닌 응답은 "역할 없음"이 아니다 (회수된 것으로 보지 않는다)
+		return fmt.Errorf("failed to get realm role %s: the role lookup did not return a list", roleName)
+	}
 	target := pickExactRealmRole(roles, roleName)
 	if target == nil {
 		log.Printf("Realm role %s not found, skipping removal", roleName)

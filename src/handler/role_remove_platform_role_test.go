@@ -181,6 +181,8 @@ func TestRemovePlatformRole_KeycloakResults(t *testing.T) {
 		ok     bool
 		prefix string
 		port   bool
+		// noRemove 역할 매핑 삭제를 호출하지 않아야 한다
+		noRemove bool
 	}{
 		{name: "매핑 삭제 204", kc: &revokeKeycloak{roles: found, remove: kcReply{status: 204}}, ok: true},
 		{name: "realm 역할이 원래 없음", kc: &revokeKeycloak{roles: kcReply{status: 200, body: "[]"}}, ok: true},
@@ -198,6 +200,9 @@ func TestRemovePlatformRole_KeycloakResults(t *testing.T) {
 		{name: "삭제 404, 역할 재조회 404", kc: &revokeKeycloak{roles: found, remove: gone, recheckUser: user, recheckRoles: kcReply{status: 404, body: `{"error":"Realm not found."}`}}},
 		{name: "삭제 404, 역할 재조회 500", kc: &revokeKeycloak{roles: found, remove: gone, recheckUser: user, recheckRoles: kcReply{status: 500, body: "{}"}}},
 		{name: "삭제 404, 역할 재조회 응답이 null", kc: &revokeKeycloak{roles: found, remove: gone, recheckUser: user, recheckRoles: kcReply{status: 200, body: "null"}}},
+		{name: "첫 역할 조회 응답이 null", kc: &revokeKeycloak{roles: kcReply{status: 200, body: "null"}}, noRemove: true},
+		{name: "첫 역할 조회 응답이 객체", kc: &revokeKeycloak{roles: kcReply{status: 200, body: `{"id":"r1","name":"operator"}`}}, noRemove: true},
+		{name: "첫 역할 조회 응답이 문자열", kc: &revokeKeycloak{roles: kcReply{status: 200, body: `"operator"`}}, noRemove: true},
 		{name: "역할 조회 404(realm 없음)", kc: &revokeKeycloak{roles: kcReply{status: 404, body: `{"error":"Realm not found."}`}}},
 		{name: "역할 조회 500, 본문에 404", kc: &revokeKeycloak{roles: kcReply{status: 500, body: `{"errorMessage":"upstream 404"}`}}},
 		{name: "삭제 500, 본문에 404", kc: &revokeKeycloak{roles: found, remove: kcReply{status: 500, body: `{"errorMessage":"upstream 404"}`}}},
@@ -228,6 +233,13 @@ func TestRemovePlatformRole_KeycloakResults(t *testing.T) {
 				assert.Equal(t, http.StatusInternalServerError, code)
 				assert.NotEmpty(t, msg)
 				f.requireOriginal(t)
+				if tc.noRemove {
+					kc.mu.Lock()
+					defer kc.mu.Unlock()
+					for _, c := range kc.calls {
+						assert.NotContains(t, c, "DELETE", "Keycloak 을 바꾸지 않는다")
+					}
+				}
 			})
 		}
 	}
