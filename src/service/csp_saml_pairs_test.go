@@ -393,6 +393,12 @@ func TestSamlPair_Resync(t *testing.T) {
 	_, _, err = f.svc.SyncRolePair(failed.ID)
 	require.NoError(t, err)
 	f.kc.ensureErr = nil
+	// (c2) Keycloak 에는 맞게 있지만 기록만 failed (발급 전 확인은 applied 여야 통과한다)
+	stale := f.role(t, "mciam-stale", nil)
+	f.mapRole(t, stale)
+	_, _, err = f.svc.SyncRolePair(stale.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.db.Model(&model.CspSamlRolePair{}).Where("owner_id = ?", stale.ID).Updates(map[string]interface{}{"status": model.SamlPairFailed, "last_error": "save failed"}).Error)
 	// (d) 이미 맞는 쌍
 	ok := f.role(t, "mciam-ok", nil)
 	f.mapRole(t, ok)
@@ -441,7 +447,7 @@ func TestSamlPair_Resync(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"mciam-before": model.SamlPairActionCreate, "mciam-gone": model.SamlPairActionRepair, "mciam-failed": model.SamlPairActionRepair,
+		"mciam-before": model.SamlPairActionCreate, "mciam-gone": model.SamlPairActionRepair, "mciam-failed": model.SamlPairActionRepair, "mciam-stale": model.SamlPairActionRepair,
 		"mciam-ok": model.SamlPairActionNone, "": model.SamlPairActionRemove, "mciam-moved(old)": model.SamlPairActionRemove,
 		"mciam-moved": model.SamlPairActionCreate, "mciam-legacy": model.SamlPairActionKeep,
 	}
@@ -470,10 +476,13 @@ func TestSamlPair_Resync(t *testing.T) {
 			assert.Equal(t, model.SamlPairResultUnchanged, it.Result, "%+v", it)
 		}
 	}
-	for _, r := range []*model.CspRole{before, gone, failed, ok} {
+	for _, r := range []*model.CspRole{before, gone, failed, stale, ok} {
 		exists, assigned := f.kc.has("user-saml", issueSamlPair(r))
 		assert.True(t, exists && assigned, r.Name)
 	}
+	var staleRow model.CspSamlRolePair
+	require.NoError(t, f.db.Where("owner_id = ?", stale.ID).First(&staleRow).Error)
+	assert.Equal(t, model.SamlPairApplied, staleRow.Status, "기록도 applied 로 맞춘다")
 	exists, _ = f.kc.has("user-saml", movedOld)
 	assert.False(t, exists)
 	exists, _ = f.kc.has("user-saml", issueSamlPair(deleted))
