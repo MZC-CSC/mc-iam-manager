@@ -123,6 +123,11 @@ func (k *statefulKeycloak) handle(r *http.Request, path string, body interface{}
 		obj["id"], obj["secret"] = id, testKcSecretMarker
 		k.clients[id] = obj
 		return 201, nil
+	case len(p) == 2 && p[0] == "clients" && get:
+		if c, ok := k.clients[p[1]]; ok {
+			return 200, c
+		}
+		return 404, nil
 	case len(p) == 4 && p[2] == "management":
 		if !get {
 			k.perms[p[1]] = true
@@ -160,6 +165,16 @@ func (k *statefulKeycloak) handle(r *http.Request, path string, body interface{}
 	authz := strings.TrimPrefix(path, "/clients/rm/authz/resource-server")
 	p = strings.Split(strings.Trim(authz, "/"), "/")
 	switch {
+	case strings.HasSuffix(authz, "/dependentPolicies"):
+		out := []interface{}{}
+		for perm, ids := range k.attached {
+			for _, id := range ids {
+				if id == p[1] {
+					out = append(out, map[string]interface{}{"id": perm, "name": "token-exchange.permission.client." + strings.TrimPrefix(perm, "perm-")})
+				}
+			}
+		}
+		return 200, out
 	case strings.HasSuffix(authz, "/associatedPolicies"):
 		out := []interface{}{}
 		for _, id := range k.attached[p[1]] {
@@ -402,7 +417,7 @@ func TestKeycloakSamlSetup_ExistingDifferencesAreOnlyReported(t *testing.T) {
 		{"관리용 교환 클라이언트 direct grant", "directAccessGrantsEnabled is true", set(SamlExchangeClientManagement, "directAccessGrantsEnabled", true), false},
 		{"관리용 SAML 클라이언트 role_list", `"role_list"`, set(defaultManagementSamlClient, "defaultClientScopes", []interface{}{"role_list"}), false},
 		{"관리용 policy 가 더 넓음", "does not allow exactly", setPolicy(defaultManagementSamlClient, SamlExchangeClientManagement, SamlExchangeClientIssue), false},
-		{"사용자용 policy 가 다른 클라이언트", "switch it manually", setPolicy(awsSamlClientIDExample, "realm-management"), true},
+		{"사용자용 policy 가 다른 클라이언트", "does not allow " + SamlExchangeClientIssue, setPolicy(awsSamlClientIDExample, "realm-management"), true},
 		{"사용자용 하드코드 mapper", "saml-hardcode-attribute-mapper", set(awsSamlClientIDExample, "protocolMappers", []interface{}{
 			map[string]interface{}{"name": "hard", "protocolMapper": "saml-hardcode-attribute-mapper", "config": map[string]interface{}{"attribute.name": samlRoleAttribute}}}), true},
 	} {
@@ -591,4 +606,117 @@ func TestKeycloakSamlSetup_RequestErrorsDoNotCallKeycloak(t *testing.T) {
 	}
 	assert.Empty(t, k.calls)
 	assert.Empty(t, pairRows(t, db))
+}
+
+// 사용자용 교환 policy 판정과 안내 (IAM-TECH-058 3단계, 설계 문서 12·14절). 설정 API 는 policy 를 바꾸지 않는다
+func TestKeycloakSamlSetup_IssuePolicyJudgement(t *testing.T) {
+	const legacy = "mciam-oidc-Client"
+	type tcase struct {
+		name     string
+		change   func(k *statefulKeycloak)
+		normal   bool
+		wantCase string
+		diff     string
+		add      []string
+	}
+	policy := func(id string, clients ...string) func(k *statefulKeycloak) map[string]interface{} {
+		return func(k *statefulKeycloak) map[string]interface{} {
+			var ids []interface{}
+			for _, c := range clients {
+				ids = append(ids, k.uuid(c))
+			}
+			p := map[string]interface{}{"id": id, "name": id, "type": "client", "logic": "POSITIVE", "description": "admin", "clients": ids}
+			k.policies[id] = p
+			return p
+		}
+	}
+	attach := func(samlID string, ids ...string) func(k *statefulKeycloak) {
+		return func(k *statefulKeycloak) { k.attached["perm-"+k.uuid(samlID)] = ids }
+	}
+	other := "other-saml"
+	for _, tc := range []tcase{
+		{name: "설정 API 가 만든 policy(사용자용 교환 하나)", change: func(*statefulKeycloak) {}, normal: true},
+		{name: "사용자용 교환 + 기존 OIDC 클라이언트", change: func(k *statefulKeycloak) {
+			policy("both", SamlExchangeClientIssue, legacy)(k)
+			attach(awsSamlClientIDExample, "both")(k)
+		}, normal: true},
+		{name: "A: 기존 policy 를 사용자용만 씀", change: func(k *statefulKeycloak) {
+			policy("legacy-exchange", legacy)(k)
+			attach(awsSamlClientIDExample, "legacy-exchange")(k)
+		}, wantCase: policyCaseAdd, diff: "does not allow " + SamlExchangeClientIssue, add: []string{SamlExchangeClientIssue}},
+		{name: "B: 다른 permission 도 같은 policy 를 씀", change: func(k *statefulKeycloak) {
+			policy("legacy-exchange", legacy)(k)
+			attach(awsSamlClientIDExample, "legacy-exchange")(k)
+			attach(other, "legacy-exchange")(k)
+		}, wantCase: policyCaseSplit, diff: "also used by 1 other permissions", add: []string{SamlExchangeClientIssue, legacy}},
+		{name: "B: 사용자용 교환을 허용해도 공유하면 정상이 아님", change: func(k *statefulKeycloak) {
+			policy("shared", SamlExchangeClientIssue, legacy)(k)
+			attach(awsSamlClientIDExample, "shared")(k)
+			attach(other, "shared")(k)
+		}, wantCase: policyCaseSplit, diff: "would allow the exchange to them too", add: []string{SamlExchangeClientIssue, legacy}},
+		{name: "policy 가 2개", change: func(k *statefulKeycloak) {
+			policy("legacy-exchange", legacy)(k)
+			attach(awsSamlClientIDExample, "legacy-exchange", k.attached["perm-"+k.uuid(awsSamlClientIDExample)][0])(k)
+		}, wantCase: policyCaseManual, diff: "2 exchange policies are attached"},
+		{name: "알 수 없는 클라이언트도 허용", change: func(k *statefulKeycloak) {
+			policy("wide", SamlExchangeClientIssue, "realm-management")(k)
+			attach(awsSamlClientIDExample, "wide")(k)
+		}, wantCase: policyCaseManual, diff: "also allows realm-management"},
+		{name: "NEGATIVE", change: func(k *statefulKeycloak) {
+			p := policy("neg", SamlExchangeClientIssue)(k)
+			p["logic"] = "NEGATIVE"
+			attach(awsSamlClientIDExample, "neg")(k)
+		}, wantCase: policyCaseManual, diff: "logic NEGATIVE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newStatefulKeycloak(t)
+			config.KC.OIDCClientName = legacy
+			k.clients["legacy"] = map[string]interface{}{"id": "legacy", "clientId": legacy}
+			k.clients["other"] = map[string]interface{}{"id": "other", "clientId": other}
+			s, _, _ := newSamlSetupService(t)
+			_, err := s.Setup(context.Background(), nil)
+			require.NoError(t, err)
+			tc.change(k)
+			before := k.snapshot()
+			res, err := s.Setup(context.Background(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, before, k.snapshot(), "policy 를 바꾸지 않는다")
+			var item *model.KeycloakSamlSetupItem
+			for _, it := range res.Items {
+				if it.Kind == "exchange_policy" && it.Purpose == model.SamlPairPurposeIssue {
+					item = it
+				}
+			}
+			require.NotNil(t, item)
+			if tc.normal {
+				assert.Equal(t, model.SamlSetupItemUnchanged, item.Result)
+				assert.Empty(t, item.Differences)
+				assert.Nil(t, item.Guidance)
+				return
+			}
+			assert.Equal(t, model.SamlSetupNeedsAttention, item.Result)
+			assert.Equal(t, model.SamlSetupNeedsAttention, res.Result)
+			assert.Contains(t, strings.Join(item.Differences, "\n"), tc.diff)
+			require.NotNil(t, item.Guidance)
+			g := item.Guidance
+			assert.Equal(t, tc.wantCase, g.Case)
+			assert.Equal(t, "perm-"+k.uuid(awsSamlClientIDExample), g.PermissionID)
+			assert.Equal(t, tc.add, g.AddClients)
+			steps := strings.Join(g.Steps, "\n")
+			assert.Contains(t, steps, "POST /api/setup/keycloak-saml again")
+			switch tc.wantCase {
+			case policyCaseAdd:
+				assert.Equal(t, "legacy-exchange", g.PolicyID)
+				assert.Contains(t, steps, "full value")
+				assert.Empty(t, g.SharedWith)
+			case policyCaseSplit:
+				assert.NotEmpty(t, g.SharedWith)
+				assert.Contains(t, steps, "in one request")
+				assert.Contains(t, steps, "do not attach the new policy next to")
+			}
+			body, err := json.Marshal(res)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), testKcSecretMarker)
+		})
+	}
 }

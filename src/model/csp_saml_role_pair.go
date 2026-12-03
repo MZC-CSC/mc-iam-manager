@@ -55,6 +55,22 @@ type KeycloakSamlSetupItem struct {
 	Purpose     string   `json:"purpose"`
 	Result      string   `json:"result"` // created | unchanged | needs_attention
 	Differences []string `json:"differences"`
+	// Guidance 사용자용 교환 policy 가 정상 조건과 다를 때 관리자가 직접 바꿀 방법 (IAM-TECH-058). 설정 API 는 policy 를 바꾸지 않는다
+	Guidance *KeycloakSamlPolicyGuidance `json:"guidance,omitempty"`
+}
+
+// KeycloakSamlPolicyGuidance 사용자용 SAML 클라이언트의 token-exchange permission 을 바꾸는 방법
+type KeycloakSamlPolicyGuidance struct {
+	// Case A: 그 policy 를 사용자용 permission 만 쓴다 → 전체 값을 보내며 클라이언트 추가.
+	// B: 다른 permission 도 쓴다 → 사용자용 전용 policy 를 만들어 PUT 한 번으로 교체. manual: 그 밖(직접 정리)
+	Case           string   `json:"case"`
+	PermissionID   string   `json:"permissionId"`
+	PolicyID       string   `json:"policyId,omitempty"`
+	PolicyName     string   `json:"policyName,omitempty"`
+	AllowedClients []string `json:"allowedClients,omitempty"` // 지금 허용된 클라이언트(clientId)
+	SharedWith     []string `json:"sharedWith,omitempty"`     // 그 policy 를 함께 쓰는 다른 permission
+	AddClients     []string `json:"addClients,omitempty"`     // 추가할 클라이언트(A) 또는 전용 policy 가 허용할 클라이언트(B)
+	Steps          []string `json:"steps"`
 }
 
 // KeycloakSamlSetupPair 관리용 쌍 등록 결과

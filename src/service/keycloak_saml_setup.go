@@ -369,6 +369,16 @@ func (a *kcAdmin) ensureExchangePolicy(ctx context.Context, side *samlSide, res 
 	if err := a.do(ctx, "exchange policy lookup", http.MethodGet, authz+"/policy/"+permID+"/associatedPolicies", nil, &attached); err != nil {
 		return err
 	}
+	// 사용자용은 기존 발급(OIDC 클라이언트)과 함께 쓸 수 있는지 판정하고, 다르면 바꾸는 방법을 알려준다. policy 는 바꾸지 않는다
+	if side.purpose == model.SamlPairPurposeIssue && len(attached) > 0 {
+		diffs, guidance, err := a.judgeIssuePolicy(ctx, side, authz, permID, attached)
+		if err != nil {
+			return err
+		}
+		addSetupItem(res, side, "exchange_policy", side.samlID, model.SamlSetupItemUnchanged, diffs)
+		res.Items[len(res.Items)-1].Guidance = guidance
+		return nil
+	}
 	if len(attached) == 1 {
 		diffs, err := a.exchangePolicyDiffs(ctx, authz, attached[0], side.exchange.ID)
 		if err != nil {
