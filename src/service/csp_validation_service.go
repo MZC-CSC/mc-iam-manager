@@ -555,12 +555,12 @@ func (s *CspValidationService) validateAWSWithSAML(ctx context.Context, userID u
 		}
 		principalArn = cspRole.IdpIdentifier
 		roleArn = cspRole.IamIdentifier
-		// SAML 클라이언트 ID 는 발급(csp_credential_service Check 1)과 같이 extendedConfig.saml_client_id 에서만 읽는다
-		extConfig, _ := cspRole.ExtendedConfig["saml_client_id"].(string)
-		if extConfig == "" {
-			return "", samlClientIDMissingError(cspRole.ID, cspType)
+		// SAML 클라이언트 ID 는 발급(csp_credential_service Check 1)과 같은 함수로 정한다 (CspRole → 소속 Config)
+		id, err := userSamlClientID(cspRole)
+		if err != nil {
+			return "", err
 		}
-		samlClientAudience = extConfig
+		samlClientAudience = id
 		return fmt.Sprintf("principalArn=%s roleArn=%s samlClient=%s", principalArn, roleArn, samlClientAudience), nil
 	}) {
 		return buildFailedResponse(cspType, authMethod, 2, steps), nil

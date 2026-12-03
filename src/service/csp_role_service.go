@@ -50,6 +50,10 @@ func (s *CspRoleService) CreateCspRole(req *model.CreateCspRoleRequest) (*model.
 	if err := normalizeCreateCspRoleName(req); err != nil {
 		return nil, err
 	}
+	// 사용자용 saml_client_id 가 관리용 SAML 클라이언트이면 거절한다 (IAM-TECH-058, 쓰기 전)
+	if err := s.guardUserSamlClient(req.ExtendedConfig); err != nil {
+		return nil, err
+	}
 
 	// 관리용 Role(IdP Config role_arn)은 CspRole 로 등록하지 않는다 (409)
 	if err := s.GuardNotManagementRole(req.CspRoleName, req.IamIdentifier, "registered as a CSP role"); err != nil {
@@ -116,8 +120,12 @@ func (s *CspRoleService) CreateCspRole(req *model.CreateCspRoleRequest) (*model.
 		return nil, err
 	}
 
-	// 5. Keycloak 클라이언트 확인
-	if kcErr := s.ensureKeycloakClientForCspRole(req, cspRole); kcErr != nil {
+	// 5. Keycloak 클라이언트 확인 (aws 는 소속 Config 값도 보므로 Config 를 붙인 사본으로 확인한다)
+	checkRole := *cspRole
+	if checkRole.CspIdpConfig == nil {
+		checkRole.CspIdpConfig = idpConfig
+	}
+	if kcErr := s.ensureKeycloakClientForCspRole(req, &checkRole); kcErr != nil {
 		log.Printf("Warning: Keycloak client check failed for CSP role %s: %v", cspRole.Name, kcErr)
 	}
 
@@ -179,10 +187,18 @@ func (s *CspRoleService) ensureKeycloakClientForCspRole(req *model.CreateCspRole
 	// AuthMethod에 따라 SAML/OIDC 클라이언트 확인
 	switch req.AuthMethod {
 	case constants.AuthMethodSAML:
-		// SAML 클라이언트 ID 는 CspRole 의 extendedConfig.saml_client_id 에서만 읽는다 (env 대체 없음)
+		// SAML 클라이언트 ID 는 env 로 대체하지 않는다. aws 는 CspRole → 소속 Config 순서(발급과 같은 함수), 나머지는 CspRole 값만
 		samlClientID, _ := req.ExtendedConfig["saml_client_id"].(string)
+		if req.CspType == "aws" {
+			id, err := userSamlClientID(&model.CspRole{ID: role.ID, CspType: "aws", ExtendedConfig: req.ExtendedConfig,
+				CspIdpConfigID: role.CspIdpConfigID, CspIdpConfig: role.CspIdpConfig})
+			if err != nil {
+				return fmt.Errorf("extendedConfig.saml_client_id is not set; issuing SAML credentials will fail until it is set (PUT /api/roles/csp/id/%d): %w", role.ID, err)
+			}
+			samlClientID = id
+		}
 		if samlClientID == "" {
-			if req.CspType == "aws" || req.CspType == "alibaba" {
+			if req.CspType == "alibaba" {
 				return fmt.Errorf("extendedConfig.saml_client_id is not set; issuing SAML credentials will fail until it is set (PUT /api/roles/csp/id/%d)", role.ID)
 			}
 			return nil
@@ -309,6 +325,9 @@ func (s *CspRoleService) UpdateCspRole(id uint, req *model.CreateCspRoleRequest)
 	if err != nil {
 		return fmt.Errorf("failed to get existing role: %v", err)
 	}
+	if err := s.guardUserSamlClient(req.ExtendedConfig); err != nil {
+		return err
+	}
 	// 관리용 Role 레코드는 IAM 으로 바꾸지 않고, 다른 레코드를 관리용 Role 로 바꾸는 것도 막는다 (409)
 	if err := s.GuardCspRoleNotManagementRole(existingRole, "updated"); err != nil {
 		return err
@@ -382,6 +401,11 @@ func (s *CspRoleService) CleanupExpiredCredentials() error {
 func (s *CspRoleService) CreateCspRoles(req *model.CreateCspRolesRequest) ([]*model.CspRole, error) {
 	for i := range req.CspRoles {
 		if err := normalizeCreateCspRoleName(&req.CspRoles[i]); err != nil {
+			return nil, fmt.Errorf("cspRoles[%d]: %w", i, err)
+		}
+	}
+	for i := range req.CspRoles {
+		if err := s.guardUserSamlClient(req.CspRoles[i].ExtendedConfig); err != nil {
 			return nil, fmt.Errorf("cspRoles[%d]: %w", i, err)
 		}
 	}

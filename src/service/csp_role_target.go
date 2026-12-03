@@ -344,6 +344,9 @@ func (s *CspRoleService) ResolveTargetCspRole(req *model.CreateCspRoleRequest) (
 	if err := validateTargetCspRoleName(name, req.CspType); err != nil {
 		return nil, "", err
 	}
+	if err := s.guardUserSamlClient(req.ExtendedConfig); err != nil {
+		return nil, "", err
+	}
 
 	if err := s.GuardNotManagementRole(name, "", "mapped"); err != nil {
 		return nil, "", err

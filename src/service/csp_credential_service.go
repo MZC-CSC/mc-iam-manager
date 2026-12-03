@@ -226,12 +226,10 @@ func (s *CspCredentialService) GetTemporaryCredentials(ctx context.Context, user
 		case model.AuthMethodSAML:
 			// === 사전 체크 게이트: DB / Keycloak / CSP 설정 상태 확인 ===
 
-			// Check 1: DB — extended_config.saml_client_id 등록 여부
-			samlClientAudience := idpArn
-			if extConfig, ok := targetCspRole.ExtendedConfig["saml_client_id"].(string); ok && extConfig != "" {
-				samlClientAudience = extConfig
-			} else {
-				return nil, samlClientIDMissingError(targetCspRole.ID, "aws")
+			// Check 1: DB — saml_client_id (CspRole extendedConfig → 소속 Config, IAM-TECH-058)
+			samlClientAudience, err := userSamlClientID(targetCspRole)
+			if err != nil {
+				return nil, err
 			}
 			log.Printf("[CSP_CREDENTIAL] Check 1 PASS: saml_client_id=%s (CspRole %d)", samlClientAudience, targetCspRole.ID)
 
