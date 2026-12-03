@@ -14,11 +14,12 @@ import (
 // KeycloakSamlSetupHandler Keycloak SAML 설정 핸들러
 type KeycloakSamlSetupHandler struct {
 	setupService *service.KeycloakSamlSetupService
+	pairService  *service.SamlPairService
 }
 
 // NewKeycloakSamlSetupHandler 새 KeycloakSamlSetupHandler 인스턴스 생성
 func NewKeycloakSamlSetupHandler(db *gorm.DB) *KeycloakSamlSetupHandler {
-	return &KeycloakSamlSetupHandler{setupService: service.NewKeycloakSamlSetupService(db)}
+	return &KeycloakSamlSetupHandler{setupService: service.NewKeycloakSamlSetupService(db), pairService: service.NewSamlPairService(db)}
 }
 
 // SetupKeycloakSaml POST /api/setup/keycloak-saml (platformAdmin 전용)
@@ -45,4 +46,22 @@ func (h *KeycloakSamlSetupHandler) SetupKeycloakSaml(c echo.Context) error {
 		log.Printf("[ERROR] Keycloak SAML setup failed: %v", err)
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to prepare the Keycloak SAML setup"})
 	}
+}
+
+// SyncSamlRolePairs POST /api/setup/keycloak-saml/role-pairs/sync (platformAdmin 전용, IAM-TECH-058)
+// DB 의 매핑·CspRole 로 있어야 할 사용자용 Role 쌍을 계산해 Keycloak 과 기록을 맞춘다.
+// IAM 이 만든 쌍 중 더 이상 필요 없는 것만 지운다. dryRun 을 생략하면 바꾸지 않고 계획(할 일과 이유)만 돌려준다.
+// swagger·service-actions 등록은 4단계에서 한다 (@Router 를 붙이면 레지스트리 정합성 테스트가 시드 갱신을 요구한다).
+func (h *KeycloakSamlSetupHandler) SyncSamlRolePairs(c echo.Context) error {
+	var req model.SamlPairSyncRequest
+	if c.Request().ContentLength != 0 {
+		if err := c.Bind(&req); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid request format"})
+		}
+	}
+	res, err := h.pairService.Resync(req.IsDryRun())
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, res)
 }

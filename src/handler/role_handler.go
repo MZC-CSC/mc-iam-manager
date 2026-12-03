@@ -25,6 +25,7 @@ type RoleHandler struct {
 	cspRoleService  *service.CspRoleService
 	// cspPolicyService CspRole 삭제(정책 해제·AWS Role 삭제)에 쓴다 (IAM-BUG-057)
 	cspPolicyService *service.CspPolicyService
+	samlPairs        *service.SamlPairService
 }
 
 // NewRoleHandler create new RoleHandler instance
@@ -36,6 +37,7 @@ func NewRoleHandler(db *gorm.DB) *RoleHandler {
 	cspRoleService := service.NewCspRoleService(db, keycloakService)
 	cspPolicyService := service.NewCspPolicyService(db, service.NewCspIdpConfigService(db, keycloakService))
 	return &RoleHandler{
+		samlPairs:        service.NewSamlPairService(db),
 		roleService:      roleService,
 		userService:      userService,
 		keycloakService:  keycloakService,
@@ -921,7 +923,14 @@ func (h *RoleHandler) UpdateCspRole(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-
+	// ARN·SAML 클라이언트가 바뀌었을 수 있으므로 사용자용 Role 쌍을 다시 맞춘다 (매핑이나 기록이 있을 때만, IAM-TECH-058)
+	if pair, warnings := h.syncSamlPair(roleIDInt); pair != nil || len(warnings) > 0 {
+		return c.JSON(http.StatusOK, struct {
+			*model.CspRole
+			SamlPair *model.SamlPairOutcome `json:"samlPair,omitempty"`
+			Warnings []string               `json:"warnings"`
+		}{updatedRole, pair, nonNilStrings(warnings)})
+	}
 	return c.JSON(http.StatusOK, updatedRole)
 }
 
@@ -2198,7 +2207,12 @@ func (h *RoleHandler) AddCspRoleMappings(c echo.Context) error {
 	}
 
 	log.Printf("Master 역할-CSP 역할 매핑 생성 성공 - ID: %d", roleIDInt)
-	return c.JSON(http.StatusCreated, map[string]string{"message": "Master 역할-CSP 역할 매핑 생성 성공"})
+	body := map[string]interface{}{"message": "Master 역할-CSP 역할 매핑 생성 성공"}
+	// 서비스 계정 방식의 SAML Role 이면 사용자용 Role 쌍을 반영한다. 실패해도 매핑은 성공이고 samlPair·warnings 로 알린다 (IAM-TECH-058)
+	if pair, warnings := h.syncSamlPair(cspRole.ID); pair != nil || len(warnings) > 0 {
+		body["samlPair"], body["warnings"] = pair, nonNilStrings(warnings)
+	}
+	return c.JSON(http.StatusCreated, body)
 }
 
 // @Summary Delete workspace role-CSP role mapping

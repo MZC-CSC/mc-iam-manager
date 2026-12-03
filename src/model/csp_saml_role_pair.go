@@ -87,3 +87,57 @@ const (
 	SamlSetupItemCreated   = "created"
 	SamlSetupItemUnchanged = "unchanged"
 )
+
+// SamlPairOutcome 대상 CspRole 의 사용자용 Role 쌍 반영 결과 (매핑·CspRole 수정 응답에 덧붙인다)
+type SamlPairOutcome struct {
+	Status       string `json:"status"` // applied | failed
+	SamlClientID string `json:"samlClientId,omitempty"`
+	Pair         string `json:"pair,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// SamlPairSyncRequest 사용자용 Role 쌍 재동기화 요청. dryRun 을 생략하면 바꾸지 않고 계획만 돌려준다
+type SamlPairSyncRequest struct {
+	DryRun *bool `json:"dryRun"`
+}
+
+// IsDryRun 생략하면 true
+func (r *SamlPairSyncRequest) IsDryRun() bool {
+	return r == nil || r.DryRun == nil || *r.DryRun
+}
+
+// 재동기화 항목의 할 일과 결과
+const (
+	SamlPairActionCreate = "create" // 기록이 없어 만든다
+	SamlPairActionRepair = "repair" // 기록은 있지만 Keycloak 에 없거나 실패 상태라 다시 맞춘다
+	SamlPairActionRemove = "remove" // 더 이상 필요 없는 IAM 의 쌍을 지운다
+	SamlPairActionKeep   = "keep"   // 지우지 않고 둔다 (이유 참고)
+	SamlPairActionSkip   = "skip"   // 정할 수 없어 아무것도 하지 않는다 (이유 참고)
+	SamlPairActionNone   = "none"   // 이미 맞다
+
+	SamlPairResultPlanned   = "planned"
+	SamlPairResultApplied   = "applied"
+	SamlPairResultRemoved   = "removed"
+	SamlPairResultFailed    = "failed"
+	SamlPairResultUnchanged = "unchanged"
+)
+
+// SamlPairSyncItem 재동기화 항목 하나
+type SamlPairSyncItem struct {
+	CspRoleID    uint   `json:"cspRoleId"`
+	CspRoleName  string `json:"cspRoleName,omitempty"`
+	RecordID     uint   `json:"recordId,omitempty"`
+	SamlClientID string `json:"samlClientId,omitempty"`
+	Pair         string `json:"pair,omitempty"`
+	Action       string `json:"action"`
+	Reason       string `json:"reason,omitempty"`
+	Result       string `json:"result"`
+	Error        string `json:"error,omitempty"`
+}
+
+// SamlPairSyncResult 재동기화 결과
+type SamlPairSyncResult struct {
+	DryRun   bool                `json:"dryRun"`
+	Items    []*SamlPairSyncItem `json:"items"`
+	Warnings []string            `json:"warnings"`
+}

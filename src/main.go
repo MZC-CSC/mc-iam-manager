@@ -235,6 +235,7 @@ func main() {
 		setup.POST("/restore-role-permissions", adminHandler.RestoreRolePermissions, middleware.PlatformAdminMiddleware)
 		setup.POST("/initial-organizations", organizationHandler.SetupInitialOrganizations, middleware.PlatformAdminMiddleware)
 		setup.POST("/keycloak-saml", keycloakSamlSetupHandler.SetupKeycloakSaml, middleware.PlatformAdminMiddleware)
+		setup.POST("/keycloak-saml/role-pairs/sync", keycloakSamlSetupHandler.SyncSamlRolePairs, middleware.PlatformAdminMiddleware)
 		setup.POST("/migrate-kc-group-identifiers", organizationHandler.MigrateKeycloakGroupIdentifiers, middleware.PlatformAdminMiddleware)
 	}
 

@@ -26,6 +26,20 @@ type CspPolicyService struct {
 	cspIdpConfigService *CspIdpConfigService
 	// awsPolicyClient 테스트에서 AWS IAM 호출을 바꿔 끼울 때만 쓴다 (nil 이면 소속 Config 로 assume 한 실제 클라이언트)
 	awsPolicyClient func(cfg *model.CspIdpConfig) (awsPolicyAPI, error)
+	// samlPairs CspRole 삭제 때 사용자용 Role 쌍을 정리한다 (nil 이면 SamlPairService)
+	samlPairs samlPairRemover
+}
+
+// samlPairRemover CspRole 의 사용자용 Role 쌍 정리 (IAM-TECH-058)
+type samlPairRemover interface {
+	RemoveRolePairs(roleID uint) (removed int, warnings []string)
+}
+
+func (s *CspPolicyService) samlPairRemover() samlPairRemover {
+	if s.samlPairs == nil {
+		s.samlPairs = NewSamlPairService(s.db)
+	}
+	return s.samlPairs
 }
 
 // NewCspPolicyService 새 CspPolicyService 인스턴스 생성

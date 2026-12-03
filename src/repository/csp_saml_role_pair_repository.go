@@ -47,3 +47,26 @@ func (r *CspSamlRolePairRepository) Save(row *model.CspSamlRolePair) error {
 	}
 	return nil
 }
+
+// ListBySamlPair 같은 SAML 클라이언트의 같은 쌍을 쓰는 기록 (소유자와 관계없이)
+func (r *CspSamlRolePairRepository) ListBySamlPair(samlClientID, pair string) ([]*model.CspSamlRolePair, error) {
+	var rows []*model.CspSamlRolePair
+	if err := r.db.Where("saml_client_id = ? AND pair = ?", samlClientID, pair).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// OwnerIDs 기록이 있는 소유자 ID
+func (r *CspSamlRolePairRepository) OwnerIDs(ownerType string) ([]uint, error) {
+	var ids []uint
+	if err := r.db.Model(&model.CspSamlRolePair{}).Where("owner_type = ?", ownerType).Distinct().Order("owner_id").Pluck("owner_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// Delete 기록 삭제
+func (r *CspSamlRolePairRepository) Delete(row *model.CspSamlRolePair) error {
+	return r.db.Delete(&model.CspSamlRolePair{}, row.ID).Error
+}

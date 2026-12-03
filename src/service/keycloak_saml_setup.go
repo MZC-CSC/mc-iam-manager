@@ -546,8 +546,7 @@ func hasRole(roles []kcRoleRep, name string) bool {
 	return false
 }
 
-// applyManagementPair role 을 만들고(있으면 그대로 사용) 관리용 서비스 계정에 할당한다.
-// 첫 번째 값은 등록하지 않은 이유, 두 번째 값은 호출 실패다.
+// applyManagementPair 사용자용 서비스 계정이 관리용 쌍을 갖고 있지 않은지 확인한 뒤 관리용 서비스 계정에 쌍을 할당한다.
 // IAM 이 만들거나 할당한 기록은 바로 저장한다. 만든 뒤 id 를 읽지 못하면 IAM 이 만든 것으로 기록하지 않는다(나중에 지우지 않는 쪽이 안전하다).
 func (a *kcAdmin) applyManagementPair(ctx context.Context, row *model.CspSamlRolePair, mgmt, issue *samlSide, save func(*model.CspSamlRolePair) error) (reason, callErr error) {
 	// 사용자용 서비스 계정이 관리용 쌍을 (그룹이나 composite 로도) 갖고 있으면 등록하지 않는다
@@ -558,16 +557,22 @@ func (a *kcAdmin) applyManagementPair(ctx context.Context, row *model.CspSamlRol
 	if len(issueRoles) > 0 {
 		return fmt.Errorf("the service account of %s has %d roles of the management SAML client; remove them first", issue.exchangeID, len(issueRoles)), nil
 	}
-	mgmtRoles, userPath, err := a.serviceAccountRoles(ctx, mgmt.exchange.ID, mgmt.saml.ID)
+	return a.assignPair(ctx, row, mgmt.exchange.ID, mgmt.exchangeID, mgmt.saml.ID, save)
+}
+
+// assignPair 쌍 role 을 만들고(있으면 그대로 사용) 교환 클라이언트의 서비스 계정에 할당한다 (관리용·사용자용 공통).
+// 첫 번째 값은 등록하지 않은 이유, 두 번째 값은 호출 실패다.
+func (a *kcAdmin) assignPair(ctx context.Context, row *model.CspSamlRolePair, exchangeUUID, exchangeID, samlUUID string, save func(*model.CspSamlRolePair) error) (reason, callErr error) {
+	saRoles, userPath, err := a.serviceAccountRoles(ctx, exchangeUUID, samlUUID)
 	if err != nil {
 		return nil, err
 	}
-	assigned := hasRole(mgmtRoles, row.Pair)
-	if !assigned && len(mgmtRoles) >= maxSamlPairsPerServiceUser {
-		return fmt.Errorf("the service account of %s already has %d role pairs (limit %d)", mgmt.exchangeID, len(mgmtRoles), maxSamlPairsPerServiceUser), nil
+	assigned := hasRole(saRoles, row.Pair)
+	if !assigned && len(saRoles) >= maxSamlPairsPerServiceUser {
+		return fmt.Errorf("the service account of %s already has %d role pairs (limit %d)", exchangeID, len(saRoles), maxSamlPairsPerServiceUser), nil
 	}
 
-	rolesPath := "/clients/" + mgmt.saml.ID + "/roles"
+	rolesPath := "/clients/" + samlUUID + "/roles"
 	created := false
 	err = a.do(ctx, "role creation", http.MethodPost, rolesPath, map[string]string{"name": row.Pair}, nil)
 	if err == nil {
@@ -619,21 +624,14 @@ func (a *kcAdmin) serviceAccountRoles(ctx context.Context, exchangeUUID, samlUUI
 	return roles, path, nil
 }
 
-// findClientRole 이름이 정확히 같은 role. 이름에 '/' 가 있어 경로(%2F) 대신 검색으로 찾는다
+// findClientRole 이름이 정확히 같은 role. 이름에 '/' 가 있어 경로(%2F) 대신 검색으로 찾는다. 없으면 오류
 func (a *kcAdmin) findClientRole(ctx context.Context, rolesPath, name string) (*kcRoleRep, error) {
-	const page = 100
-	for first := 0; ; first += page {
-		var roles []kcRoleRep
-		if err := a.do(ctx, "role lookup", http.MethodGet, fmt.Sprintf("%s?first=%d&max=%d&search=%s", rolesPath, first, page, url.QueryEscape(name)), nil, &roles); err != nil {
-			return nil, err
-		}
-		for i := range roles {
-			if roles[i].Name == name && roles[i].ID != "" {
-				return &roles[i], nil
-			}
-		}
-		if len(roles) < page {
-			return nil, &kcCallError{Op: "role lookup", Reason: "role not found"}
-		}
+	role, err := a.lookupClientRole(ctx, rolesPath, name)
+	if err != nil {
+		return nil, err
 	}
+	if role == nil {
+		return nil, &kcCallError{Op: "role lookup", Reason: "role not found"}
+	}
+	return role, nil
 }
