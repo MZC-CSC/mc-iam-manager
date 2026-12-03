@@ -27,6 +27,7 @@ func NewCspIdpConfigHandler(db *gorm.DB) *CspIdpConfigHandler {
 // CreateCspIdpConfig godoc
 // @Summary Create CSP IDP config
 // @Description Create a new CSP IDP configuration
+// @Description For an active aws SAML config with saml_client_id, the user role pairs of its mapped CSP roles are synced right after saving, and the response also has samlPairs and warnings (Keycloak failures do not undo the save).
 // @Tags csp-idp-configs
 // @Accept json
 // @Produce json
@@ -135,6 +136,7 @@ func (h *CspIdpConfigHandler) GetCspIdpConfigByID(c echo.Context) error {
 // UpdateCspIdpConfig godoc
 // @Summary Update CSP IDP config
 // @Description Update CSP IDP configuration details
+// @Description When saving makes an active aws SAML config issue with the service account (saml_client_id added, changed or the config activated), the user role pairs of its mapped CSP roles are synced right after saving, and the response also has samlPairs and warnings. Removing saml_client_id keeps the pairs. Keycloak failures do not undo the save.
 // @Tags csp-idp-configs
 // @Accept json
 // @Produce json

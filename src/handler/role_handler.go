@@ -891,6 +891,7 @@ func (h *RoleHandler) CreateCspRole(c echo.Context) error {
 // @Summary Update CSP role
 // @Description CspRole(mcmp_role_csp_roles) 레코드를 수정합니다. Name/Description/ExtendedConfig를 반영합니다.
 // @Description AWS의 경우 클라우드 측 리소스는 건드리지 않고 DB만 갱신합니다(SAML saml_client_id 등 설정용).
+// @Description extendedConfig.saml_client_id must not be the management SAML client (400). For a mapped AWS SAML role whose IdP config has saml_client_id, the user role pair is synced in Keycloak after the update; the response then also has samlPair and warnings.
 // @Tags roles
 // @Accept json
 // @Produce json
@@ -1463,6 +1464,7 @@ func (h *RoleHandler) DeleteWorkspaceRole(c echo.Context) error {
 // @Description 3) Roles that IAM created in AWS (origin=created): if the AWS role has policies or instance profiles that IAM did not attach, 409 conflict with unmanagedAttachedPolicies, unmanagedInlinePolicies and instanceProfiles, and nothing is changed. Otherwise the AWS role is deleted (already deleted in AWS is fine). A missing list permission returns 502 csp_error with the permission name.
 // @Description 4) Roles that already existed in AWS (origin=registered or empty): the AWS role is kept and only the IAM registration is removed.
 // @Description 5) Role master mappings, policy mappings and the CSP role row are deleted in one transaction: 204.
+// @Description 6) The user SAML role pairs of the role are removed from Keycloak right before the AWS deletion. If that cleanup fails, the deletion continues and the response is 200 with result deleted and warnings. If the deletion fails afterwards, the error body has warnings: SAML issuance with this role fails until it is deleted again or POST /api/setup/keycloak-saml/role-pairs/sync restores the pair.
 // @Description 400 when the IdP config needed for AWS calls cannot be determined (set cspIdpConfigId with PUT /api/roles/csp/id/{roleId}).
 // @Tags roles
 // @Accept json
@@ -2110,6 +2112,7 @@ func (h *RoleHandler) RemoveWorkspaceRole(c echo.Context) error {
 
 // @Summary Create role-CSP role mapping
 // @Description Create a new mapping between role and CSP role
+// @Description For an AWS SAML CSP role whose IdP config has saml_client_id, the user role pair is also added to Keycloak. The mapping is saved even if Keycloak fails; the body then has samlPair (status applied | failed) and warnings.
 // @Tags roles
 // @Accept json
 // @Produce json

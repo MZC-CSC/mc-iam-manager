@@ -1154,7 +1154,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new CSP IDP configuration",
+                "description": "Create a new CSP IDP configuration\nFor an active aws SAML config with saml_client_id, the user role pairs of its mapped CSP roles are synced right after saving, and the response also has samlPairs and warnings (Keycloak failures do not undo the save).",
                 "consumes": [
                     "application/json"
                 ],
@@ -1323,7 +1323,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update CSP IDP configuration details",
+                "description": "Update CSP IDP configuration details\nWhen saving makes an active aws SAML config issue with the service account (saml_client_id added, changed or the config activated), the user role pairs of its mapped CSP roles are synced right after saving, and the response also has samlPairs and warnings. Removing saml_client_id keeps the pairs. Keycloak failures do not undo the save.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7067,7 +7067,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new mapping between role and CSP role",
+                "description": "Create a new mapping between role and CSP role\nFor an AWS SAML CSP role whose IdP config has saml_client_id, the user role pair is also added to Keycloak. The mapping is saved even if Keycloak fails; the body then has samlPair (status applied | failed) and warnings.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7669,7 +7669,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "CspRole(mcmp_role_csp_roles) 레코드를 수정합니다. Name/Description/ExtendedConfig를 반영합니다.\nAWS의 경우 클라우드 측 리소스는 건드리지 않고 DB만 갱신합니다(SAML saml_client_id 등 설정용).",
+                "description": "CspRole(mcmp_role_csp_roles) 레코드를 수정합니다. Name/Description/ExtendedConfig를 반영합니다.\nAWS의 경우 클라우드 측 리소스는 건드리지 않고 DB만 갱신합니다(SAML saml_client_id 등 설정용).\nextendedConfig.saml_client_id must not be the management SAML client (400). For a mapped AWS SAML role whose IdP config has saml_client_id, the user role pair is synced in Keycloak after the update; the response then also has samlPair and warnings.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7741,7 +7741,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Delete a CSP role (mcmp_role_csp_roles). Role masters and their csp sub are kept (use DeleteCspRoleMaster for those).\n1) The management role (IdP Config role_arn) is protected: 409 protected.\n2) Policies attached through IAM are detached in AWS first. If a detach fails, the attachment is kept with aws_status=detach_failed and the response is 200 with result=detach_failed, bindingResults and warnings; the CSP role and its role master mappings are kept. Send the request again after fixing the cause.\n3) Roles that IAM created in AWS (origin=created): if the AWS role has policies or instance profiles that IAM did not attach, 409 conflict with unmanagedAttachedPolicies, unmanagedInlinePolicies and instanceProfiles, and nothing is changed. Otherwise the AWS role is deleted (already deleted in AWS is fine). A missing list permission returns 502 csp_error with the permission name.\n4) Roles that already existed in AWS (origin=registered or empty): the AWS role is kept and only the IAM registration is removed.\n5) Role master mappings, policy mappings and the CSP role row are deleted in one transaction: 204.\n400 when the IdP config needed for AWS calls cannot be determined (set cspIdpConfigId with PUT /api/roles/csp/id/{roleId}).",
+                "description": "Delete a CSP role (mcmp_role_csp_roles). Role masters and their csp sub are kept (use DeleteCspRoleMaster for those).\n1) The management role (IdP Config role_arn) is protected: 409 protected.\n2) Policies attached through IAM are detached in AWS first. If a detach fails, the attachment is kept with aws_status=detach_failed and the response is 200 with result=detach_failed, bindingResults and warnings; the CSP role and its role master mappings are kept. Send the request again after fixing the cause.\n3) Roles that IAM created in AWS (origin=created): if the AWS role has policies or instance profiles that IAM did not attach, 409 conflict with unmanagedAttachedPolicies, unmanagedInlinePolicies and instanceProfiles, and nothing is changed. Otherwise the AWS role is deleted (already deleted in AWS is fine). A missing list permission returns 502 csp_error with the permission name.\n4) Roles that already existed in AWS (origin=registered or empty): the AWS role is kept and only the IAM registration is removed.\n5) Role master mappings, policy mappings and the CSP role row are deleted in one transaction: 204.\n6) The user SAML role pairs of the role are removed from Keycloak right before the AWS deletion. If that cleanup fails, the deletion continues and the response is 200 with result deleted and warnings. If the deletion fails afterwards, the error body has warnings: SAML issuance with this role fails until it is deleted again or POST /api/setup/keycloak-saml/role-pairs/sync restores the pair.\n400 when the IdP config needed for AWS calls cannot be determined (set cspIdpConfigId with PUT /api/roles/csp/id/{roleId}).",
                 "consumes": [
                     "application/json"
                 ],
@@ -9949,6 +9949,135 @@ const docTemplate = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/setup/keycloak-saml": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates only what is missing: the exchange clients (mciam-saml-mgmt, mciam-saml-issue), the management and user SAML clients and their token-exchange policies. Existing clients, mappers, scopes and policies are never changed; differences are reported as needs_attention.\nWith cspIdpConfigId (an aws SAML IdP config with role_arn and saml_provider_arn), the management role pair is also registered for the management exchange client. A pair that cannot be confirmed is recorded as failed with the reason; pairs registered earlier are not removed.\nThe user exchange policy is checked: exactly one client policy (POSITIVE) used only by the user token-exchange permission, allowing mciam-saml-issue (optionally also the existing OIDC client). Otherwise the item is needs_attention with guidance (case A: add the client to the policy with its full value; case B: create a dedicated policy and replace the permission's policy list in one PUT; manual). The policy is not changed.\nadminEventDetails is on, off or unknown; when admin event details are on, client secrets can be stored in the events. Secrets are never returned. Safe to run again after a failure.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "setup"
+                ],
+                "summary": "Set up Keycloak for AWS SAML (management and user exchange)",
+                "operationId": "setupKeycloakSaml",
+                "parameters": [
+                    {
+                        "description": "cspIdpConfigId (optional)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/model.SetupKeycloakSamlRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "result: completed | needs_attention",
+                        "schema": {
+                            "$ref": "#/definitions/model.KeycloakSamlSetupResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "a Keycloak call failed; result failed with the results so far",
+                        "schema": {
+                            "$ref": "#/definitions/model.KeycloakSamlSetupResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/setup/keycloak-saml/role-pairs/sync": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For AWS SAML CSP roles whose IdP config has saml_client_id (service account issuance), computes from the role mappings and CSP roles which role pairs (RoleARN,ProviderARN) must exist as client roles of the user SAML client assigned to mciam-saml-issue, and fixes Keycloak and the records.\nActions: create (mapped but no record), repair (record failed, or the role or assignment is missing in Keycloak), remove (the CSP role was deleted, or its ARN or SAML client changed), keep (the IdP config went back to the password grant), skip (cannot be decided or checked), none.\nOnly pairs that IAM created or assigned are removed. Pairs created by an administrator, hard-coded mappers and management pairs are not touched. dryRun is true by default and returns the plan with reasons only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "setup"
+                ],
+                "summary": "Sync the user SAML role pairs with Keycloak",
+                "operationId": "syncSamlRolePairs",
+                "parameters": [
+                    {
+                        "description": "dryRun (default true)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/model.SamlPairSyncRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SamlPairSyncResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -15015,6 +15144,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "mappingWarning": {
+                    "description": "MappingWarning 매핑의 인증 방식이 소속 IdP Config 와 다르면 안내 (판정 상태는 바꾸지 않는다)",
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -15471,6 +15604,142 @@ const docTemplate = `{
                 "InvitationStatusAccepted",
                 "InvitationStatusRejected"
             ]
+        },
+        "model.KeycloakSamlPolicyGuidance": {
+            "type": "object",
+            "properties": {
+                "addClients": {
+                    "description": "추가할 클라이언트(A) 또는 전용 policy 가 허용할 클라이언트(B)",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "allowedClients": {
+                    "description": "지금 허용된 클라이언트(clientId)",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "case": {
+                    "description": "Case A: 그 policy 를 사용자용 permission 만 쓴다 → 전체 값을 보내며 클라이언트 추가.\nB: 다른 permission 도 쓴다 → 사용자용 전용 policy 를 만들어 PUT 한 번으로 교체. manual: 그 밖(직접 정리)",
+                    "type": "string"
+                },
+                "permissionId": {
+                    "type": "string"
+                },
+                "policyId": {
+                    "type": "string"
+                },
+                "policyName": {
+                    "type": "string"
+                },
+                "sharedWith": {
+                    "description": "그 policy 를 함께 쓰는 다른 permission",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "model.KeycloakSamlSetupItem": {
+            "type": "object",
+            "properties": {
+                "differences": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "guidance": {
+                    "description": "Guidance 사용자용 교환 policy 가 정상 조건과 다를 때 관리자가 직접 바꿀 방법 (IAM-TECH-058). 설정 API 는 policy 를 바꾸지 않는다",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.KeycloakSamlPolicyGuidance"
+                        }
+                    ]
+                },
+                "kind": {
+                    "description": "exchange_client | saml_client | exchange_policy",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "exchange_policy 는 대상 SAML 클라이언트",
+                    "type": "string"
+                },
+                "purpose": {
+                    "type": "string"
+                },
+                "result": {
+                    "description": "created | unchanged | needs_attention",
+                    "type": "string"
+                }
+            }
+        },
+        "model.KeycloakSamlSetupPair": {
+            "type": "object",
+            "properties": {
+                "assignedByIam": {
+                    "type": "boolean"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "pair": {
+                    "type": "string"
+                },
+                "roleCreatedByIam": {
+                    "type": "boolean"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.KeycloakSamlSetupResult": {
+            "type": "object",
+            "properties": {
+                "adminEventDetails": {
+                    "description": "on | off | unknown",
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.KeycloakSamlSetupItem"
+                    }
+                },
+                "managementPair": {
+                    "$ref": "#/definitions/model.KeycloakSamlSetupPair"
+                },
+                "managementSamlClientId": {
+                    "type": "string"
+                },
+                "result": {
+                    "description": "completed | needs_attention | failed",
+                    "type": "string"
+                },
+                "userSamlClientId": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
         },
         "model.MciamPermission": {
             "type": "object",
@@ -16386,6 +16655,66 @@ const docTemplate = `{
                 }
             }
         },
+        "model.SamlPairSyncItem": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "cspRoleId": {
+                    "type": "integer"
+                },
+                "cspRoleName": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "pair": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "recordId": {
+                    "type": "integer"
+                },
+                "result": {
+                    "type": "string"
+                },
+                "samlClientId": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.SamlPairSyncRequest": {
+            "type": "object",
+            "properties": {
+                "dryRun": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "model.SamlPairSyncResult": {
+            "type": "object",
+            "properties": {
+                "dryRun": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.SamlPairSyncItem"
+                    }
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "model.SendInvitationRequest": {
             "type": "object",
             "required": [
@@ -16411,6 +16740,15 @@ const docTemplate = `{
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "model.SetupKeycloakSamlRequest": {
+            "type": "object",
+            "properties": {
+                "cspIdpConfigId": {
+                    "description": "선택. aws SAML IdP Config ID. 있으면 그 Config 의 관리용 쌍(role_arn,saml_provider_arn)도 등록한다",
+                    "type": "integer"
                 }
             }
         },
