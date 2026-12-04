@@ -589,6 +589,7 @@ If the setup API reports that a management pair was not registered or that an ea
 - Role pair changes are ordered only within one IAM Manager process. With several instances changing the same CSP Role at the same time, run the sync afterwards.
 - One service account can hold up to 100 role pairs, and a pair can be up to 255 characters.
 - Other CSPs (GCP, Alibaba, Tencent) still use the password grant for SAML.
+- Right after a target role is created in AWS, issuing with it can fail with `403` for a few seconds until the AWS IAM change propagates. Retry after a short wait.
 
 ## Troubleshooting
 

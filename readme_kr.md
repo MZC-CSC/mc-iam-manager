@@ -590,6 +590,7 @@ Keycloak 관리 이벤트의 상세 기록("Include representation")이 켜져 �
 - Role 쌍 변경의 순서는 IAM Manager 프로세스 하나 안에서만 보장한다. 여러 인스턴스가 같은 CSP Role 을 동시에 바꾸면 그 뒤 재동기화를 실행한다.
 - 서비스 계정 하나에 Role 쌍은 100개까지, 쌍 하나는 255자까지다.
 - 다른 CSP(GCP, Alibaba, Tencent)의 SAML 은 지금처럼 password grant 다.
+- AWS 에서 대상 Role 을 막 만든 직후에는 AWS IAM 반영이 끝날 때까지 몇 초 동안 발급이 `403` 일 수 있다. 잠시 뒤 다시 시도한다.
 
 ## 트러블슈팅
 
