@@ -55,7 +55,7 @@ type KeycloakSamlSetupItem struct {
 	Purpose     string   `json:"purpose"`
 	Result      string   `json:"result"` // created | unchanged | needs_attention
 	Differences []string `json:"differences"`
-	// Guidance 사용자용 교환 policy 가 정상 조건과 다를 때 관리자가 직접 바꿀 방법 (IAM-TECH-058). 설정 API 는 policy 를 바꾸지 않는다
+	// Guidance 사용자용 교환 policy 가 정상 조건과 다를 때 관리자가 직접 바꿀 방법. 설정 API 는 policy 를 바꾸지 않는다
 	Guidance *KeycloakSamlPolicyGuidance `json:"guidance,omitempty"`
 }
 

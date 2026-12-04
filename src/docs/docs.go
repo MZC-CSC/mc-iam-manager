@@ -2691,7 +2691,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Disabled (IAM-BUG-046): always 400. Use POST /api/roles/csp to create or register a CSP role (the trust policy is built from the IdP config).",
+                "description": "Disabled: always 400. Use POST /api/roles/csp to create or register a CSP role (the trust policy is built from the IdP config).",
                 "consumes": [
                     "application/json"
                 ],
@@ -2827,7 +2827,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Disabled (IAM-BUG-046): always 400. It replaced the whole trust policy without Federated and Condition. Use POST /api/csp-target-roles/id/{id}/trust-policy/sync.",
+                "description": "Disabled: always 400. It replaced the whole trust policy without Federated and Condition. Use POST /api/csp-target-roles/id/{id}/trust-policy/sync.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2891,7 +2891,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Disabled (IAM-BUG-046): always 400. Use DELETE /api/roles/csp/id/{id} (detaches IAM policies and keeps registered roles in AWS).",
+                "description": "Disabled: always 400. Use DELETE /api/roles/csp/id/{id} (detaches IAM policies and keeps registered roles in AWS).",
                 "consumes": [
                     "application/json"
                 ],
@@ -10090,7 +10090,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "각 조직의 Keycloak 그룹 식별자를 레거시 조직명 기준에서 유일성이 보장되는 organization_code 기준으로 이관합니다(IAM-BUG-029). 멱등성 보장 — 여러 번 호출해도 안전합니다.",
+                "description": "각 조직의 Keycloak 그룹 식별자를 레거시 조직명 기준에서 유일성이 보장되는 organization_code 기준으로 이관합니다. 멱등성 보장 — 여러 번 호출해도 안전합니다.",
                 "produces": [
                     "application/json"
                 ],
@@ -14737,7 +14737,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "trust_policy": {
-                    "description": "TrustPolicy AWS OIDC·SAML Role 의 신뢰 정책 판정 (IAM-TECH-045 M2, 진단 API 와 같은 판정)",
+                    "description": "TrustPolicy AWS OIDC·SAML Role 의 신뢰 정책 판정 (진단 API 와 같은 판정)",
                     "allOf": [
                         {
                             "$ref": "#/definitions/model.TrustPolicyCheck"
@@ -14997,7 +14997,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
-                    "description": "출처 (IAM-BUG-057): created = IAM 이 CSP 에 만든 Role, registered = CSP 에 이미 있던 Role 을 등록.\n빈 값(이전 레코드)은 registered 와 같이 다룬다. 삭제 시 created 만 CSP Role 까지 지운다.",
+                    "description": "출처: created = IAM 이 CSP 에 만든 Role, registered = CSP 에 이미 있던 Role 을 등록.\n빈 값(이전 레코드)은 registered 와 같이 다룬다. 삭제 시 created 만 CSP Role 까지 지운다.",
                     "type": "string"
                 },
                 "path": {
@@ -15660,7 +15660,7 @@ const docTemplate = `{
                     }
                 },
                 "guidance": {
-                    "description": "Guidance 사용자용 교환 policy 가 정상 조건과 다를 때 관리자가 직접 바꿀 방법 (IAM-TECH-058). 설정 API 는 policy 를 바꾸지 않는다",
+                    "description": "Guidance 사용자용 교환 policy 가 정상 조건과 다를 때 관리자가 직접 바꿀 방법. 설정 API 는 policy 를 바꾸지 않는다",
                     "allOf": [
                         {
                             "$ref": "#/definitions/model.KeycloakSamlPolicyGuidance"
