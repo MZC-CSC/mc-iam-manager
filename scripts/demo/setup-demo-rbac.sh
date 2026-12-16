@@ -28,6 +28,17 @@
 
 set -euo pipefail
 
+# ---- 토큰 전달 규칙 ----
+# 토큰을 curl 명령줄 인자로 넘기면 실행 중에 프로세스 목록(ps, /proc/<pid>/cmdline)에서 보인다.
+# Authorization 헤더는 curl 설정(-K)으로 넘긴다. printf 는 셸 내장이라 프로세스 목록에 나오지 않고, <( ) 는 파일을 남기지 않는 파이프다.
+# curl 설정 파일의 따옴표 안에서는 \ 와 " 가 특수 문자라 이스케이프해, -H 로 넘길 때와 같은 값이 나가게 한다.
+# 사용: curl ... -K <(auth_header_config "$TOKEN") ...
+auth_header_config() {
+    local v="${1//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    printf 'header = "Authorization: Bearer %s"\n' "$v"
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BACKUP_YAML="$REPO_ROOT/asset/menu/backups/role-permission-backup-demo-rbac.yaml"
@@ -75,12 +86,12 @@ api_call() {
   local resp
   if [ -n "$body" ]; then
     resp=$(curl -s -w '\n%{http_code}' -X "$method" \
-      --header "Authorization: Bearer $ACCESS_TOKEN" \
+      -K <(auth_header_config "$ACCESS_TOKEN") \
       --header 'Content-Type: application/json' \
       --data "$body" "$MC_IAM_MANAGER_HOST$path")
   else
     resp=$(curl -s -w '\n%{http_code}' -X "$method" \
-      --header "Authorization: Bearer $ACCESS_TOKEN" \
+      -K <(auth_header_config "$ACCESS_TOKEN") \
       --header 'Content-Type: application/json' \
       "$MC_IAM_MANAGER_HOST$path")
   fi
@@ -127,7 +138,7 @@ ensure_role() {
 apply_permission_backup() {
   local resp
   resp=$(curl -s -w '\n%{http_code}' -X POST \
-    --header "Authorization: Bearer $ACCESS_TOKEN" \
+    -K <(auth_header_config "$ACCESS_TOKEN") \
     --header 'Content-Type: application/x-yaml' \
     --data-binary "@$BACKUP_YAML" \
     "$MC_IAM_MANAGER_HOST/api/setup/restore-role-permissions?mode=additive")

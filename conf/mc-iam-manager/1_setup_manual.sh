@@ -2,6 +2,17 @@
 
 source ../../.env
 
+# ---- 토큰 전달 규칙 ----
+# 토큰을 curl 명령줄 인자로 넘기면 실행 중에 프로세스 목록(ps, /proc/<pid>/cmdline)에서 보인다.
+# Authorization 헤더는 curl 설정(-K)으로 넘긴다. printf 는 셸 내장이라 프로세스 목록에 나오지 않고, <( ) 는 파일을 남기지 않는 파이프다.
+# curl 설정 파일의 따옴표 안에서는 \ 와 " 가 특수 문자라 이스케이프해, -H 로 넘길 때와 같은 값이 나가게 한다.
+# 사용: curl ... -K <(auth_header_config "$TOKEN") ...
+auth_header_config() {
+    local v="${1//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    printf 'header = "Authorization: Bearer %s"\n' "$v"
+}
+
 # ---- 출력 규칙 ----
 # 요청 본문, 응답 본문 전체, 비밀번호와 토큰(일부라도)은 출력하지 않는다. 이 스크립트의 출력은 컨테이너 로그에 남는다.
 
@@ -118,7 +129,7 @@ init_predefined_roles() {
             '{name: $name, description: $description, role_types: ["workspace", "platform"]}')
         response=$(curl -s -X POST \
             --header 'Content-Type: application/json' \
-            --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+            -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
             --data "$json_data" \
             "$MC_IAM_MANAGER_HOST/api/roles")
         print_response "Response for role $role" "$response"
@@ -130,7 +141,7 @@ init_menu() {
     echo "Initializing menu data..."
     wget -q -O ./menu.yaml "$MC_WEB_CONSOLE_MENUYAML"
     response=$(curl -s -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: application/json' \
         "$MC_IAM_MANAGER_HOST/api/setup/initial-menus")
     print_response "Menu initialization response" "$response"
@@ -172,14 +183,14 @@ init_menu_permissions() {
     if [ -n "$file_path" ]; then
         echo "Using local permission YAML filePath=$file_path"
         http_and_body=$(curl -s -w "\n%{http_code}" -G \
-            --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+            -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
             --header 'Content-Type: application/json' \
             --data-urlencode "filePath=$file_path" \
             "$url")
     else
         echo "Calling YAML permission seed without filePath (server resolvePermissionSeedPath)"
         http_and_body=$(curl -s -w "\n%{http_code}" -X GET \
-            --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+            -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
             --header 'Content-Type: application/json' \
             "$url")
     fi
@@ -212,7 +223,7 @@ init_api_resources() {
     echo "Initializing API resources..."
     wget -q -O ./api.yaml "$MC_ADMIN_CLI_APIYAML"
     response=$(curl -s -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: application/json' \
         "$MC_IAM_MANAGER_HOST/api/setup/sync-mcmp-apis")
     print_response "API resources initialization response" "$response"
@@ -222,7 +233,7 @@ init_api_resources() {
 init_cloud_resources() {
     echo "Initializing cloud resources..."
     response=$(curl -s -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: multipart/form-data' \
         --form "file=@./cloud-resource.yaml" \
         "$MC_IAM_MANAGER_HOST/api/resource/file/framework/all")
@@ -233,7 +244,7 @@ init_cloud_resources() {
 map_api_cloud_resources() {
     echo "Mapping API-Cloud resources..."
     response=$(curl -s -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: application/json' \
         "$MC_IAM_MANAGER_HOST/api/resource/mapping/api-cloud")
     print_response "API-Cloud resources mapping response" "$response"
@@ -244,7 +255,7 @@ map_api_cloud_resources() {
 map_workspace_csp_roles() {
     echo "Mapping workspace roles to CSP IAM roles..."
     response=$(curl -s -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: application/json' \
         "$MC_IAM_MANAGER_HOST/api/workspace-roles/csp-mapping")
     print_response "Workspace-CSP role mapping response" "$response"
@@ -273,7 +284,7 @@ sync_projects() {
     # 프로젝트 동기화 요청
     echo "Making project sync request..."
     response=$(curl -s -w "HTTPSTATUS:%{http_code}" -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: application/json' \
         "$MC_IAM_MANAGER_HOST/api/setup/sync-projects")
     
@@ -324,7 +335,7 @@ map_workspace_projects() {
     json_data=$(jq -n --arg workspace_id "$workspace_id" --arg all_projects "true" \
         '{workspace_id: $workspace_id, all_projects: $all_projects}')
     response=$(curl -s -X POST \
-        --header "Authorization: Bearer $MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN" \
+        -K <(auth_header_config "$MC_IAM_MANAGER_PLATFORMADMIN_ACCESSTOKEN") \
         --header 'Content-Type: application/json' \
         --data "$json_data" \
         "$MC_IAM_MANAGER_HOST/api/workspaces/projects/mapping")
