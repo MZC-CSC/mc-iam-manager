@@ -127,7 +127,7 @@ Other services can validate the same tokens against `GET /api/auth/certs`; see [
 
 - Assigning a platform role (`POST /api/roles/assign/platform-role`) writes the DB row and assigns the Keycloak realm role, creating it if missing ([src/handler/role_handler.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/handler/role_handler.go)).
 - Group platform roles are added to the Keycloak group, so members receive them in their token ([src/service/group_role_service.go](https://github.com/m-cmp/mc-iam-manager/blob/main/src/service/group_role_service.go)).
-- Predefined platform roles come from `MC_IAM_MANAGER_PREDEFINED_PLATFORM_ROLE` (sample: `admin,operator,viewer,billadmin,billviewer` in [.env_sample](https://github.com/m-cmp/mc-iam-manager/blob/main/.env_sample)). Each is created as a Keycloak realm role and as a DB role with both `platform` and `workspace` subs.
+- Predefined platform roles come from `MC_IAM_MANAGER_PREDEFINED_PLATFORM_ROLE` (sample: `admin,operator,viewer,billadmin,billviewer` in [.env.setup](https://github.com/m-cmp/mc-iam-manager/blob/main/.env.setup)). Each is created as a Keycloak realm role and as a DB role with both `platform` and `workspace` subs.
 - `platformAdmin` is a Keycloak realm role assigned to the initial admin; it is not in the predefined DB role list.
 
 ### Route Middleware Levels

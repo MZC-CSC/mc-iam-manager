@@ -56,8 +56,8 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      - name: Copy .env_sample to .env
-        run: cp .env_sample .env
+      - name: Copy .env.setup to .env
+        run: cp .env.setup .env
 
       - name: Build image
         env:

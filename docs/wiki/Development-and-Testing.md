@@ -54,10 +54,10 @@ flowchart LR
 ### 1. Create `.env`
 
 ```bash
-cp .env_sample .env
+cp .env.setup .env
 ```
 
-Edit the values as needed. Every variable is described in [Configuration Reference](Configuration-Reference).
+Replace every `CHANGE_ME` and edit the other values as needed. Every variable is described in [Configuration Reference](Configuration-Reference).
 
 ### 2. Start the DB and Keycloak
 
@@ -65,12 +65,12 @@ Edit the values as needed. Every variable is described in [Configuration Referen
 docker compose up -d mc-iam-manager-db mc-iam-manager-kc
 ```
 
-- The DB is published on host port `${MC_IAM_MANAGER_DB_HOST_PORT:-15432}`, and Keycloak on `${MC_IAM_MANAGER_KEYCLOAK_PORT}` (`8080` in `.env_sample`) under the path `/auth` ([`docker-compose.yaml`](https://github.com/m-cmp/mc-iam-manager/blob/main/docker-compose.yaml)).
+- The DB is published on host port `${MC_IAM_MANAGER_DB_HOST_PORT:-15432}`, and Keycloak on `${MC_IAM_MANAGER_KEYCLOAK_PORT}` (`8080` in `.env.setup`) under the path `/auth` ([`docker-compose.yaml`](https://github.com/m-cmp/mc-iam-manager/blob/main/docker-compose.yaml)).
 - Do **not** run `docker compose up mc-iam-manager` for this setup. That service `depends_on` `mc-infra-manager` (healthy) as well, which pulls in cb-tumblebug and its dependencies. The README's "Run with Dependencies Only" section omits this.
 
 ### 3. Point the app at localhost
 
-`.env_sample` uses container hostnames (`mc-iam-manager-db`, `mc-iam-manager-kc`). From the host, override them in your shell. [`util.LoadEnvFiles`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/util/common.go) uses `godotenv.Load`, which never overwrites variables that are already set.
+`.env.setup` uses container hostnames (`mc-iam-manager-db`, `mc-iam-manager-kc`). From the host, override them in your shell. [`util.LoadEnvFiles`](https://github.com/m-cmp/mc-iam-manager/blob/main/src/util/common.go) uses `godotenv.Load`, which never overwrites variables that are already set.
 
 ```bash
 # MC_IAM_MANAGER_DATABASE_URL takes precedence over the individual
@@ -168,7 +168,7 @@ Workflows live in [`.github/workflows/`](https://github.com/m-cmp/mc-iam-manager
 
 | Workflow | Trigger | What it actually does |
 |---|---|---|
-| [`continuous-integration.yaml`](https://github.com/m-cmp/mc-iam-manager/blob/main/.github/workflows/continuous-integration.yaml) | PR to `main` (ignores `**.md`, `docs/**`, `scripts/**`, ...) | (1) `go mod download` + `go build` in `src/` with **Go 1.23**; (2) `docker image build -f Dockerfile.mciammanager` (after copying `.env_sample` to `.env`, which the Dockerfile no longer uses) |
+| [`continuous-integration.yaml`](https://github.com/m-cmp/mc-iam-manager/blob/main/.github/workflows/continuous-integration.yaml) | PR to `main` (ignores `**.md`, `docs/**`, `scripts/**`, ...) | (1) `go mod download` + `go build` in `src/` with **Go 1.23**; (2) `docker image build -f Dockerfile.mciammanager` (after copying `.env.setup` to `.env`, which the Dockerfile no longer uses) |
 | [`continuous-delivery.yaml`](https://github.com/m-cmp/mc-iam-manager/blob/main/.github/workflows/continuous-delivery.yaml) | Push to `main`, tags `v*.*.*` | Builds the `prod` target for `linux/amd64` and pushes to Docker Hub `cloudbaristaorg/mc-iam-manager` and GHCR. Tags are `edge` for branch pushes and `X.Y.Z` for semver tags |
 | [`no-ai-trace.yml`](https://github.com/m-cmp/mc-iam-manager/blob/main/.github/workflows/no-ai-trace.yml) | PR or push to `main`, `develop`, `master` | Fails if commit messages or author emails carry AI-tool attribution trailers (`Co-Authored-By: ...Claude/Copilot`, `Generated-By`, ...) |
 

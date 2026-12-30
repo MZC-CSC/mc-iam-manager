@@ -62,17 +62,15 @@ Running `./installAll.sh` with no options is fully interactive.
    cp .env.setup .env
    ```
 
-   Change at least these values from their defaults. All are listed in [Configuration Reference](Configuration-Reference).
+   `.env.setup` ships `CHANGE_ME` for the values below. Set your own; `installAll.sh` asks for any that are left (Enter generates a random password or secret) and stops when there is no terminal. All are listed in [Configuration Reference](Configuration-Reference).
 
-   | Variable | Default in `.env.setup` |
+   | Variable | Used for |
    |---|---|
-   | `MC_IAM_MANAGER_PLATFORMADMIN_ID` / `MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD` | `mcmp` / `mcmp_password` |
-   | `MC_IAM_MANAGER_KEYCLOAK_ADMIN` / `MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD` | `admin` / `admin_password` |
-   | `MC_IAM_MANAGER_DATABASE_PASSWORD` | `mciamdbpassword` |
-   | `MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET`, `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET` | sample secrets |
-   | `MC_IAM_MANAGER_CERT_EMAIL` (prod only) | `mcmp@cloud-barista.org` |
-
-   > `.env_sample` is a legacy sample. It lacks variables the current compose files need (for example `MC_IAM_MANAGER_PUBLIC_DOMAIN` and the nginx port variables). Always start from `.env.setup`.
+   | `MC_IAM_MANAGER_PLATFORMADMIN_ID` / `MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD` | Web console sign-in. The e-mail is `MC_IAM_MANAGER_PLATFORMADMIN_EMAIL` |
+   | `MC_IAM_MANAGER_KEYCLOAK_ADMIN` / `MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD` | Keycloak admin console |
+   | `MC_IAM_MANAGER_DATABASE_PASSWORD` | PostgreSQL |
+   | `MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET`, `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET` | Keycloak clients |
+   | `MC_IAM_MANAGER_CERT_EMAIL` (prod only) | Let's Encrypt account |
 
 > **Upgrading an `.env` copied from an older `.env.setup`:** older templates lacked the five nginx proxy port variables (`MC_COST_OPTIMIZER_BE_PORT`, `MC_COST_OPTIMIZER_ALARM_PORT`, `MC_WORKFLOW_MANAGER_PROXY_PORT`, `MC_DATA_MANAGER_PROXY_PORT`, `MC_APPLICATION_MANAGER_PROXY_PORT`) and ended with `MC_IAM_MANAGER_HOST=http://localhost:5000`. `installAll.sh` appends missing variables from `.env.setup` to `.env`, but it does not remove lines. Delete that trailing `MC_IAM_MANAGER_HOST` line from an old `.env`, or the post-init container cannot reach mc-iam-manager. See [Troubleshooting](Troubleshooting#post-init-step-1-fails-with-http-status-000).
 

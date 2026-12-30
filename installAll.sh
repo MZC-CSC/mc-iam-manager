@@ -210,6 +210,85 @@ ensure_env_file "$PROJECT_ROOT_ABS/.env.setup" "$PROJECT_ROOT_ABS/.env"
 sync_missing_env_vars "$PROJECT_ROOT_ABS/.env.setup" "$PROJECT_ROOT_ABS/.env"
 
 # =============================================================================
+# Required Values (CHANGE_ME)
+# =============================================================================
+# .env.setup ships CHANGE_ME instead of IDs, passwords, e-mails and secrets.
+# Installation does not continue until every one of them has a real value in .env.
+
+PLACEHOLDER="CHANGE_ME"
+
+placeholder_keys() {
+    [ -f "$1" ] || return 0
+    sed -nE "s/^([A-Z_][A-Z0-9_]*)=${PLACEHOLDER}([[:space:]].*)?\$/\1/p" "$1" | sort -u
+}
+
+# Reads a value for one key into REQUIRED_VALUE. Enter generates a random secret.
+prompt_required_value() {
+    local key="$1" value confirm secret=false
+    [[ "$key" =~ (_PASSWORD|_PW|_SECRET|_SECRET_KEY)$ ]] && secret=true
+    while true; do
+        if $secret; then
+            read -rs -p "${key} [Enter = generate]: " value || exit 1; echo ""
+            if [ -z "$value" ]; then
+                REQUIRED_VALUE=$(openssl rand -hex 16) && [ -n "$REQUIRED_VALUE" ] && return 0
+                echo "Error: openssl is required to generate a value."; exit 1
+            fi
+            read -rs -p "${key} (confirm): " confirm || exit 1; echo ""
+            [ "$value" = "$confirm" ] || { echo "  Values do not match. Try again."; continue; }
+        else
+            read -r -p "${key}: " value || exit 1
+        fi
+        if [ -n "$value" ] && [ "$value" != "$PLACEHOLDER" ] && [[ ! "$value" =~ [[:space:]\$\`\'\"\|#\\@:/\&] ]]; then
+            REQUIRED_VALUE="$value"; return 0
+        fi
+        # An e-mail address needs "@"; elsewhere it would break the database URL.
+        if [[ "$key" == *_EMAIL && "$value" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]]; then
+            REQUIRED_VALUE="$value"; return 0
+        fi
+        echo "  A value is required. Not allowed: spaces and \$ \` ' \" | # \\ @ : / & (@ is allowed in e-mails)."
+    done
+}
+
+set_required_value() {
+    local env_file="$1" key="$2" value="$3" tmpfile
+    tmpfile=$(mktemp)
+    awk -v key="$key" -v value="$value" '
+        index($0, key "=") == 1 { print key "=" value; next }
+        { print }
+    ' "$env_file" > "$tmpfile" && cat "$tmpfile" > "$env_file"
+    rm -f "$tmpfile"
+    echo "  ✓ ${key} updated in .env"
+}
+
+fill_required_values() {
+    local env_file="$PROJECT_ROOT_ABS/.env" key pending=()
+    while IFS= read -r key; do
+        [ -n "$key" ] || continue
+        # Only Let's Encrypt (prod) uses the certificate e-mail.
+        [ "$key" = "MC_IAM_MANAGER_CERT_EMAIL" ] && [ "$IAM_MODE" != "prod" ] && continue
+        pending+=("$key")
+    done < <(placeholder_keys "$env_file")
+    [ ${#pending[@]} -eq 0 ] && return 0
+
+    echo ""
+    echo "=========================================="
+    echo "Required Values"
+    echo "=========================================="
+    if [ ! -t 0 ]; then
+        echo "Error: these keys are still ${PLACEHOLDER}. Set them in .env and run again:"
+        printf '  - %s\n' "${pending[@]}"
+        exit 1
+    fi
+    echo "Enter a value for each key. Generated values are saved in .env."
+    for key in "${pending[@]}"; do
+        prompt_required_value "$key"
+        set_required_value "$env_file" "$key" "$REQUIRED_VALUE"
+    done
+}
+
+fill_required_values
+
+# =============================================================================
 # Domain Configuration
 # =============================================================================
 
