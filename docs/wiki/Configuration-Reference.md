@@ -17,7 +17,7 @@ flowchart LR
 - [`Dockerfile.mciammanager`](https://github.com/m-cmp/mc-iam-manager/blob/main/Dockerfile.mciammanager) copies `.env.setup` into the image as `/app/.env` and `/.env`. That copy is only a fallback for variables the container does not receive.
 - `.env.setup` uses `${VAR}` references, for example `MC_IAM_MANAGER_PUBLIC_HOST=https://${MC_IAM_MANAGER_PUBLIC_DOMAIN}`. Docker Compose and godotenv both expand them.
 
-> **`.env.setup` is the only template.** Values shown as `CHANGE_ME` have no default: set them in `.env`. The image does not include those lines.
+> **`.env.setup` is the only template.** Keys marked `# CHANGE_ME` have no default: set them in `.env`. `docker compose` stops with an error while a required one is empty.
 
 ## Variables read by the mc-iam-manager binary
 
@@ -109,7 +109,7 @@ The `mc-iam-manager` service in both compose files sets `DATABASE_URL` and `PORT
 | `HEALTH_CHECK_INTERVAL`, `HEALTH_CHECK_TIMEOUT`, `HEALTH_CHECK_RETRIES`, `HEALTH_CHECK_START_PERIOD` | `1m`, `5s`, `3`, `60s` | compose `x-default-health-check` | Health check timing for most services |
 | `MC_IAM_MANAGER_PUBLIC_DOMAIN` | sample FQDN (installer overwrites it) | `installAll.sh`, all presets, nginx (`DOMAIN_NAME`), certbot (`-d`), `1_setup_auto.sh` | Public host name or IP. This is the variable the README calls the external domain. |
 | `MC_IAM_MANAGER_PUBLIC_HOST` | `https://${MC_IAM_MANAGER_PUBLIC_DOMAIN}` | Keycloak `KC_HOSTNAME_URL` (`${...}/auth`), `1_setup_auto.sh` Step 7 | Public base URL. `0_preset_local.sh` rewrites it to `http://`. |
-| `MC_IAM_MANAGER_CERT_EMAIL` | `CHANGE_ME` | `docker-compose.cert.yaml` | Let's Encrypt account e-mail |
+| `MC_IAM_MANAGER_CERT_EMAIL` | none | `docker-compose.cert.yaml` | Let's Encrypt account e-mail |
 | `MC_IAM_MANAGER_DOMAIN` | `mc-iam-manager` | presets (nginx upstream), `.env.setup` interpolation | Internal service name of mc-iam-manager. Do not change. |
 | `MC_IAM_MANAGER_HOST` | `http://${MC_IAM_MANAGER_DOMAIN}:${MC_IAM_MANAGER_PORT}` | `1_setup_auto.sh` | Base URL the post-init container calls. Must be `http://mc-iam-manager:5000` inside the container. |
 | `MC_IAM_MANAGER_MANUAL_HOST` | not set (`http://localhost:${MC_IAM_MANAGER_PORT}`) | `1_setup_manual.sh` | Base URL the host-side manual setup script calls. |

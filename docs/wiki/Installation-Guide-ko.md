@@ -64,7 +64,7 @@ flowchart TD
    cp .env.setup .env
    ```
 
-   `.env.setup`에는 아래 값이 `CHANGE_ME`로 되어 있습니다. 직접 정한 값으로 바꾸세요. 남은 항목은 `installAll.sh`가 입력을 요청하며(비밀번호·시크릿은 Enter를 누르면 무작위 값 생성), 터미널이 없으면 중단합니다. 전체 목록은 [Configuration Reference](Configuration-Reference)에 있습니다.
+   `.env.setup`에는 아래 값이 비어 있고 `# CHANGE_ME` 표시가 있습니다. 직접 정한 값으로 채우세요. 비어 있으면 `docker compose`가 오류로 멈춥니다. 남은 항목은 `installAll.sh`가 입력을 요청하며(비밀번호·시크릿은 Enter를 누르면 무작위 값 생성), 터미널이 없으면 중단합니다. 전체 목록은 [Configuration Reference](Configuration-Reference)에 있습니다.
 
    | 변수 | 용도 |
    |---|---|

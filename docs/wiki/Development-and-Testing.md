@@ -57,7 +57,7 @@ flowchart LR
 cp .env.setup .env
 ```
 
-Replace every `CHANGE_ME` and edit the other values as needed. Every variable is described in [Configuration Reference](Configuration-Reference).
+Fill in every key marked `# CHANGE_ME` and edit the other values as needed. Every variable is described in [Configuration Reference](Configuration-Reference).
 
 ### 2. Start the DB and Keycloak
 

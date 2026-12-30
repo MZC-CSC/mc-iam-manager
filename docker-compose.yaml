@@ -1,3 +1,16 @@
+# Values that must be set in .env. docker compose stops here when one is empty.
+x-required-env:
+  - ${MC_WEB_CONSOLE_POSTGRES_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_ID:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_EMAIL:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_DATABASE_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_ADMIN:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_INFRA_MANAGER_POSTGRES_PASSWORD:?set it in .env or run installAll.sh}
+
 x-default-health-check: &default-health-check
   interval: ${HEALTH_CHECK_INTERVAL:-1m}
   timeout: ${HEALTH_CHECK_TIMEOUT:-5s}

@@ -62,7 +62,7 @@ Running `./installAll.sh` with no options is fully interactive.
    cp .env.setup .env
    ```
 
-   `.env.setup` ships `CHANGE_ME` for the values below. Set your own; `installAll.sh` asks for any that are left (Enter generates a random password or secret) and stops when there is no terminal. All are listed in [Configuration Reference](Configuration-Reference).
+   `.env.setup` leaves the values below empty and marks them with `# CHANGE_ME`. Set your own; `docker compose` stops with an error while one is empty. `installAll.sh` asks for any that are left (Enter generates a random password or secret) and stops when there is no terminal. All are listed in [Configuration Reference](Configuration-Reference).
 
    | Variable | Used for |
    |---|---|

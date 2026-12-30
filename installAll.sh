@@ -212,14 +212,30 @@ sync_missing_env_vars "$PROJECT_ROOT_ABS/.env.setup" "$PROJECT_ROOT_ABS/.env"
 # =============================================================================
 # Required Values (CHANGE_ME)
 # =============================================================================
-# .env.setup ships CHANGE_ME instead of IDs, passwords, e-mails and secrets.
+# .env.setup leaves these keys empty and marks them with "# CHANGE_ME" on the line above.
 # Installation does not continue until every one of them has a real value in .env.
 
 PLACEHOLDER="CHANGE_ME"
 
+# Prints the keys marked "# CHANGE_ME" in <env file>.setup that have no value in the env file.
 placeholder_keys() {
-    [ -f "$1" ] || return 0
-    sed -nE "s/^([A-Z_][A-Z0-9_]*)=${PLACEHOLDER}([[:space:]].*)?\$/\1/p" "$1" | sort -u
+    local env_file="$1"
+    [ -f "$env_file" ] && [ -f "${env_file}.setup" ] || return 0
+    awk '
+        FNR == NR {
+            if ($0 ~ /^# CHANGE_ME[ \t]*$/) { marked = 1; next }
+            if (marked && match($0, /^[A-Z_][A-Z0-9_]*=/)) required[substr($0, 1, RLENGTH - 1)] = 1
+            if ($0 !~ /^#/) marked = 0
+            next
+        }
+        match($0, /^[A-Z_][A-Z0-9_]*=/) {
+            key = substr($0, 1, RLENGTH - 1); value = substr($0, RLENGTH + 1)
+            if (key in required) {
+                sub(/[ \t]*(#.*)?$/, "", value)
+                if (value == "" || value == "CHANGE_ME") print key
+            }
+        }
+    ' "${env_file}.setup" "$env_file" | sort -u
 }
 
 # Reads a value for one key into REQUIRED_VALUE. Enter generates a random secret.
@@ -275,7 +291,7 @@ fill_required_values() {
     echo "Required Values"
     echo "=========================================="
     if [ ! -t 0 ]; then
-        echo "Error: these keys are still ${PLACEHOLDER}. Set them in .env and run again:"
+        echo "Error: these keys have no value. Set them in .env and run again:"
         printf '  - %s\n' "${pending[@]}"
         exit 1
     fi

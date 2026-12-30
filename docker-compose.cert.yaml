@@ -12,7 +12,7 @@ services:
       - mc-iam-manager-network
     entrypoint: ["certbot"]
     command: ["certonly", "--webroot", "--webroot-path", "/var/www/certbot",
-              "--email", "${MC_IAM_MANAGER_CERT_EMAIL}",
+              "--email", "${MC_IAM_MANAGER_CERT_EMAIL:?set it in .env or run installAll.sh}",
               "--agree-tos", "--no-eff-email",
               "-d", "${MC_IAM_MANAGER_PUBLIC_DOMAIN}",
               "--non-interactive"]

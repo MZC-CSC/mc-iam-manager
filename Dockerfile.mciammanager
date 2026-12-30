@@ -42,8 +42,6 @@ COPY --from=builder /app/asset ./asset
 # docker-compose env_file/environment always take precedence over this fallback.
 COPY .env.setup /app/.env
 COPY .env.setup /.env
-# Drop CHANGE_ME lines so that unset values stay unset.
-RUN sed -i '/=CHANGE_ME/d' /app/.env /.env
 
 # Expose the application port (adjust if different)
 EXPOSE 8082

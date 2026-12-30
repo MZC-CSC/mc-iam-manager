@@ -2,6 +2,19 @@
 # docker-compose.yaml에서 mc-web-console 관련 서비스/네트워크를 제외한 최소 구성.
 # mc-web-console을 포함한 전체 스택이 필요하면 docker-compose.yaml을 사용할 것.
 
+# Values that must be set in .env. docker compose stops here when one is empty.
+x-required-env:
+  - ${MC_WEB_CONSOLE_POSTGRES_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_ID:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_EMAIL:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_DATABASE_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_ADMIN:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_INFRA_MANAGER_POSTGRES_PASSWORD:?set it in .env or run installAll.sh}
+
 x-default-health-check: &default-health-check
   interval: ${HEALTH_CHECK_INTERVAL:-1m}
   timeout: ${HEALTH_CHECK_TIMEOUT:-5s}

@@ -63,7 +63,7 @@ See [Architecture](https://github.com/m-cmp/mc-iam-manager/wiki/Architecture) an
 ```bash
 git clone https://github.com/m-cmp/mc-iam-manager.git
 cd mc-iam-manager
-cp .env.setup .env      # replace every CHANGE_ME here
+cp .env.setup .env      # fill in every key marked "# CHANGE_ME"
 ```
 
 Then pick one scenario:
