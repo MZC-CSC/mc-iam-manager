@@ -64,17 +64,15 @@ flowchart TD
    cp .env.setup .env
    ```
 
-   최소한 아래 값은 기본값에서 변경하세요. 전체 목록은 [Configuration Reference](Configuration-Reference)에 있습니다.
+   `.env.setup`에는 아래 값이 비어 있고 `# CHANGE_ME` 표시가 있습니다. 직접 정한 값으로 채우세요. 비어 있으면 `docker compose`가 오류로 멈춥니다. 남은 항목은 `installAll.sh`가 입력을 요청하며(비밀번호·시크릿은 Enter를 누르면 무작위 값 생성), 터미널이 없으면 중단합니다. 전체 목록은 [Configuration Reference](Configuration-Reference)에 있습니다.
 
-   | 변수 | `.env.setup` 기본값 |
+   | 변수 | 용도 |
    |---|---|
-   | `MC_IAM_MANAGER_PLATFORMADMIN_ID` / `MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD` | `mcmp` / `mcmp_password` |
-   | `MC_IAM_MANAGER_KEYCLOAK_ADMIN` / `MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD` | `admin` / `admin_password` |
-   | `MC_IAM_MANAGER_DATABASE_PASSWORD` | `mciamdbpassword` |
-   | `MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET`, `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET` | 샘플 시크릿 |
-   | `MC_IAM_MANAGER_CERT_EMAIL` (prod 전용) | `mcmp@cloud-barista.org` |
-
-   > `.env_sample`은 레거시 샘플입니다. 현재 compose 파일에 필요한 변수(예: `MC_IAM_MANAGER_PUBLIC_DOMAIN`, nginx 포트 변수)가 빠져 있으므로 항상 `.env.setup`에서 시작하세요.
+   | `MC_IAM_MANAGER_PLATFORMADMIN_ID` / `MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD` | 웹 콘솔 로그인. 이메일은 `MC_IAM_MANAGER_PLATFORMADMIN_EMAIL` |
+   | `MC_IAM_MANAGER_KEYCLOAK_ADMIN` / `MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD` | Keycloak 관리자 콘솔 |
+   | `MC_IAM_MANAGER_DATABASE_PASSWORD` | PostgreSQL |
+   | `MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET`, `MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET` | Keycloak 클라이언트 |
+   | `MC_IAM_MANAGER_CERT_EMAIL` (prod 전용) | Let's Encrypt 계정 |
 
 > **이전 `.env.setup`에서 복사한 `.env`를 쓰는 경우:** 이전 템플릿에는 nginx 프록시 포트 변수 다섯 개(`MC_COST_OPTIMIZER_BE_PORT`, `MC_COST_OPTIMIZER_ALARM_PORT`, `MC_WORKFLOW_MANAGER_PROXY_PORT`, `MC_DATA_MANAGER_PROXY_PORT`, `MC_APPLICATION_MANAGER_PROXY_PORT`)가 없었고, 마지막 줄이 `MC_IAM_MANAGER_HOST=http://localhost:5000`이었습니다. `installAll.sh`는 `.env.setup`에 있는데 `.env`에 없는 변수를 덧붙이지만 줄을 지우지는 않습니다. 이전 `.env`에 남은 마지막 `MC_IAM_MANAGER_HOST` 줄은 직접 삭제하세요. 그대로 두면 post-init 컨테이너가 mc-iam-manager에 접속하지 못합니다. [문제 해결](Troubleshooting-ko)을 참고하세요.
 

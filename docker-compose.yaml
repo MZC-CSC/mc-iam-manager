@@ -1,3 +1,16 @@
+# Values that must be set in .env. docker compose stops here when one is empty.
+x-required-env:
+  - ${MC_WEB_CONSOLE_POSTGRES_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_ID:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_PLATFORMADMIN_EMAIL:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_CLIENT_SECRET:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_OIDC_CLIENT_SECRET:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_DATABASE_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_ADMIN:?set it in .env or run installAll.sh}
+  - ${MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD:?set it in .env or run installAll.sh}
+  - ${MC_INFRA_MANAGER_POSTGRES_PASSWORD:?set it in .env or run installAll.sh}
+
 x-default-health-check: &default-health-check
   interval: ${HEALTH_CHECK_INTERVAL:-1m}
   timeout: ${HEALTH_CHECK_TIMEOUT:-5s}
@@ -110,7 +123,7 @@ services:
       - TB_POSTGRES_ENDPOINT=mc-infra-manager-postgres:5432
       - TB_POSTGRES_DATABASE=${MC_INFRA_MANAGER_POSTGRES_DB:-tumblebug}
       - TB_POSTGRES_USER=${MC_INFRA_MANAGER_POSTGRES_USER:-tumblebug}
-      - TB_POSTGRES_PASSWORD=${MC_INFRA_MANAGER_POSTGRES_PASSWORD:-tumblebug}
+      - TB_POSTGRES_PASSWORD=${MC_INFRA_MANAGER_POSTGRES_PASSWORD:-}
       - TB_AUTH_ENABLED=true
       - TB_AUTH_MODE=basic
       - TB_API_USERNAME=${MC_INFRA_MANAGER_API_USERNAME:-spider}
@@ -187,7 +200,7 @@ services:
       - ./container-volume/mc-infra-manager/meta_db/postgres:/var/lib/postgresql/data
     environment:
       - POSTGRES_USER=${MC_INFRA_MANAGER_POSTGRES_USER:-tumblebug}
-      - POSTGRES_PASSWORD=${MC_INFRA_MANAGER_POSTGRES_PASSWORD:-tumblebug}
+      - POSTGRES_PASSWORD=${MC_INFRA_MANAGER_POSTGRES_PASSWORD:-}
       - POSTGRES_DB=${MC_INFRA_MANAGER_POSTGRES_DB:-tumblebug}
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${MC_INFRA_MANAGER_POSTGRES_USER:-tumblebug}" ]
@@ -322,8 +335,8 @@ services:
       KC_HTTP_RELATIVE_PATH: /auth
       KC_PROXY_HEADERS: xforwarded
       KC_FEATURES: token-exchange,admin-fine-grained-authz
-      KEYCLOAK_ADMIN: ${MC_IAM_MANAGER_KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD:-admin_password}
+      KEYCLOAK_ADMIN: ${MC_IAM_MANAGER_KEYCLOAK_ADMIN:-}
+      KEYCLOAK_ADMIN_PASSWORD: ${MC_IAM_MANAGER_KEYCLOAK_ADMIN_PASSWORD:-}
       KC_HTTP_ENABLED: "true"
       KC_PROXY: edge
     volumes:

@@ -5,7 +5,7 @@ echo "Creating databases for MC IAM Manager and Keycloak..."
 
 # 환경변수에서 값 가져오기 (기본값 설정)
 DB_USER=${MC_IAM_MANAGER_DATABASE_USER:-mciamdbadmin}
-DB_PASSWORD=${MC_IAM_MANAGER_DATABASE_PASSWORD:-mciamdbpassword}
+DB_PASSWORD=${MC_IAM_MANAGER_DATABASE_PASSWORD:?must be set in .env}
 IAM_DB_NAME=${MC_IAM_MANAGER_DATABASE_NAME:-mc_iam_manager_db}
 KEYCLOAK_DB_NAME=${MC_IAM_MANAGER_KEYCLOAK_DATABASE_NAME:-mc_iam_keycloak_db}
 RECREATE_DB=${MC_IAM_MANAGER_DATABASE_RECREATE:-false}

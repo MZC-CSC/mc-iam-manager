@@ -63,7 +63,7 @@ flowchart LR
 ```bash
 git clone https://github.com/m-cmp/mc-iam-manager.git
 cd mc-iam-manager
-cp .env.setup .env      # 기본 비밀번호와 시크릿을 여기서 변경
+cp .env.setup .env      # "# CHANGE_ME" 표시가 있는 항목을 모두 채우기
 ```
 
 그다음 시나리오를 하나 고릅니다.

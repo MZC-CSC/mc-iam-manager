@@ -111,7 +111,7 @@ if [ ${#MISSING_VARS[@]} -gt 0 ]; then
     echo "해결 방법:"
     echo "1. .env 파일이 존재하는지 확인: $ENV_FILE"
     echo "2. .env 파일에 필수 환경변수들이 설정되어 있는지 확인"
-    echo "3. .env_sample 파일을 참고하여 누락된 환경변수를 추가"
+    echo "3. .env.setup 파일을 참고하여 누락된 환경변수를 추가"
     exit 1
 fi
 
